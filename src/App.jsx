@@ -3,7 +3,7 @@ import {
   Trophy, Activity, Target, Clock, RotateCcw,
   Zap, PlayCircle, Info, BarChart2, Edit3, Check, ChevronRight, AlertCircle,
   Sun, Moon, Download, Printer, BookmarkPlus, X, History, ArrowLeft, Trash2, ArrowRightLeft,
-  LogOut, List
+  LogOut, List, FileText
 } from 'lucide-react';
 
 // --- INITIAL STATES ---
@@ -144,6 +144,76 @@ export default function App() {
 
   const formatOvers = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
   const getStrikeRate = (runs, balls) => balls > 0 ? ((runs / balls) * 100).toFixed(1) : '0.0';
+
+  const getMatchResultText = (finalGame) => {
+    if (!finalGame || !finalGame.target) return "";
+    const isTie = finalGame.score === finalGame.target - 1;
+    const isChasingTeamWin = finalGame.score >= finalGame.target;
+    return isTie ? "Match Tied!" : 
+           isChasingTeamWin ? `${finalGame.battingTeam} won the match!` : 
+           `${finalGame.bowlingTeam} won the match!`;
+  };
+
+  // --- DIRECT FILE DOWNLOAD LOGIC ---
+  const downloadScorecardTXT = () => {
+    if (!firstInningsData || !game) return;
+
+    let content = `=========================================\n`;
+    content += `          MATCH SCORECARD\n`;
+    content += `=========================================\n`;
+    content += `${firstInningsData.battingTeam} vs ${game.battingTeam}\n`;
+    content += `Result: ${getMatchResultText(game)}\n\n`;
+
+    const buildInningsText = (data, innNum) => {
+      if (!data) return '';
+      let txt = `=========================================\n`;
+      txt += `INNINGS ${innNum}: ${data.battingTeam} - ${data.score}/${data.wickets} (${formatOvers(data.balls)} Overs)\n`;
+      txt += `=========================================\n\n`;
+      
+      txt += `BATTERS\n`;
+      txt += `-------------------------------------------------\n`;
+      txt += `Name\t\t\t\tR\tB\t4s\t6s\tSR\n`;
+      txt += `-------------------------------------------------\n`;
+      
+      const allBatters = [...data.outBatters];
+      if (data.striker.balls > 0 || data.striker.runs > 0 || data.striker.dismissal) allBatters.push(data.striker);
+      if (data.nonStriker.balls > 0 || data.nonStriker.runs > 0 || data.nonStriker.dismissal) allBatters.push(data.nonStriker);
+
+      allBatters.forEach(b => {
+        let status = b.dismissal || 'not out';
+        // Pad the name + status to align columns nicely in text file
+        let nameStatus = `${b.name} (${status})`;
+        nameStatus = nameStatus.padEnd(25, ' '); 
+        txt += `${nameStatus}\t${b.runs}\t${b.balls}\t${b.fours}\t${b.sixes}\t${getStrikeRate(b.runs, b.balls)}\n`;
+      });
+
+      txt += `\nBOWLERS\n`;
+      txt += `-------------------------------------------------\n`;
+      txt += `Name\t\t\t\tO\tR\tW\tECO\n`;
+      txt += `-------------------------------------------------\n`;
+      data.bowlers.forEach(b => {
+        const eco = b.balls > 0 ? ((b.runs / b.balls) * 6).toFixed(1) : '0.0';
+        let bName = b.name.padEnd(25, ' ');
+        txt += `${bName}\t${b.overs.toFixed(1)}\t${b.runs}\t${b.wickets}\t${eco}\n`;
+      });
+      txt += `\n`;
+      return txt;
+    };
+
+    content += buildInningsText(firstInningsData, 1);
+    content += buildInningsText(game, 2);
+
+    // Create a Blob from the text and trigger a direct download
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${firstInningsData.battingTeam}_vs_${game.battingTeam}_Scorecard.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   // --- CORE SCORING LOGIC ---
   const handleScoreInput = (runs) => {
@@ -300,12 +370,7 @@ export default function App() {
   };
 
   const finishMatch = (finalGame) => {
-    const isTie = finalGame.score === finalGame.target - 1;
-    const isChasingTeamWin = finalGame.score >= finalGame.target;
-    const winText = isTie ? "Match Tied!" : 
-                    isChasingTeamWin ? `${finalGame.battingTeam} won the match!` : 
-                    `${finalGame.bowlingTeam} won the match!`;
-
+    const winText = getMatchResultText(finalGame);
     const matchRecord = {
       id: crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 10),
       date: new Date().toLocaleString(),
@@ -590,47 +655,41 @@ export default function App() {
 
   // MATCH SUMMARY SCREEN
   if (phase === 'match_over') {
-    const isTie = game.score === game.target - 1;
-    const isChasingTeamWin = game.score >= game.target;
-    const winText = isTie ? "Match Tied!" : 
-                    isChasingTeamWin ? `${game.battingTeam} won the match!` : 
-                    `${game.bowlingTeam} won the match!`;
-
     return (
-      <div className={`min-h-screen ${th('bg-[#0b0f19] text-slate-200', 'bg-slate-50 text-slate-800')} p-4 flex items-center justify-center print:bg-white print:text-black print:p-0`}>
-        <div className={`w-full max-w-2xl ${th('bg-white/[0.03] border-white/10', 'bg-white border-slate-200 shadow-xl')} border rounded-3xl p-6 sm:p-10 text-center print:border-none print:shadow-none print:p-0`}>
+      <div className={`min-h-screen ${th('bg-[#0b0f19] text-slate-200', 'bg-slate-50 text-slate-800')} p-4 flex items-center justify-center`}>
+        <div className={`w-full max-w-2xl ${th('bg-white/[0.03] border-white/10', 'bg-white border-slate-200 shadow-xl')} border rounded-3xl p-6 sm:p-10 text-center`}>
           
-          <div className="print:hidden w-16 h-16 bg-yellow-500/20 text-yellow-500 rounded-full flex items-center justify-center mx-auto mb-4">
+          <div className="w-16 h-16 bg-yellow-500/20 text-yellow-500 rounded-full flex items-center justify-center mx-auto mb-4">
             <Trophy size={32} />
           </div>
 
-          <h1 className={`text-4xl font-black mb-2 ${th('text-white', 'text-slate-900')} print:text-black`}>Match Summary</h1>
-          <p className="text-xl font-bold text-emerald-500 mb-8 print:text-black print:mb-6">{winText}</p>
+          <h1 className={`text-4xl font-black mb-2 ${th('text-white', 'text-slate-900')}`}>Match Summary</h1>
+          <p className="text-xl font-bold text-emerald-500 mb-8">{getMatchResultText(game)}</p>
 
-          <div className="flex flex-col gap-4 mb-8 print:gap-0">
+          <div className="flex flex-col gap-4 mb-8">
             {/* 1st Innings */}
-            <div className={`p-5 rounded-2xl border ${th('bg-black/20 border-white/5', 'bg-slate-50 border-slate-200')} print:border-b print:rounded-none print:bg-transparent print:p-4 print:px-0`}>
+            <div className={`p-5 rounded-2xl border ${th('bg-black/20 border-white/5', 'bg-slate-50 border-slate-200')}`}>
               <h3 className={`text-sm font-bold uppercase tracking-wider mb-2 text-left ${th('text-slate-400', 'text-slate-500')}`}>1st Innings</h3>
               <div className="flex justify-between items-center">
-                <span className={`text-lg font-semibold ${th('text-white', 'text-slate-800')} print:text-black`}>{firstInningsData?.battingTeam}</span>
-                <span className={`text-2xl font-black ${th('text-white', 'text-slate-900')} print:text-black`}>{firstInningsData?.score}/{firstInningsData?.wickets} <span className="text-sm font-medium text-slate-500">({formatOvers(firstInningsData?.balls)})</span></span>
+                <span className={`text-lg font-semibold ${th('text-white', 'text-slate-800')}`}>{firstInningsData?.battingTeam}</span>
+                <span className={`text-2xl font-black ${th('text-white', 'text-slate-900')}`}>{firstInningsData?.score}/{firstInningsData?.wickets} <span className="text-sm font-medium text-slate-500">({formatOvers(firstInningsData?.balls)})</span></span>
               </div>
             </div>
 
             {/* 2nd Innings */}
-            <div className={`p-5 rounded-2xl border ${th('bg-black/20 border-white/5', 'bg-slate-50 border-slate-200')} print:border-b print:rounded-none print:bg-transparent print:p-4 print:px-0`}>
+            <div className={`p-5 rounded-2xl border ${th('bg-black/20 border-white/5', 'bg-slate-50 border-slate-200')}`}>
               <h3 className={`text-sm font-bold uppercase tracking-wider mb-2 text-left ${th('text-slate-400', 'text-slate-500')}`}>2nd Innings</h3>
               <div className="flex justify-between items-center">
-                <span className={`text-lg font-semibold ${th('text-white', 'text-slate-800')} print:text-black`}>{game.battingTeam}</span>
-                <span className={`text-2xl font-black ${th('text-white', 'text-slate-900')} print:text-black`}>{game.score}/{game.wickets} <span className="text-sm font-medium text-slate-500">({formatOvers(game.balls)})</span></span>
+                <span className={`text-lg font-semibold ${th('text-white', 'text-slate-800')}`}>{game.battingTeam}</span>
+                <span className={`text-2xl font-black ${th('text-white', 'text-slate-900')}`}>{game.score}/{game.wickets} <span className="text-sm font-medium text-slate-500">({formatOvers(game.balls)})</span></span>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-4 print:hidden">
-            <button onClick={() => window.print()} 
+          <div className="flex flex-col sm:flex-row gap-4">
+            <button onClick={downloadScorecardTXT} 
               className="flex-1 py-4 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-500 transition-all flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20 active:scale-95">
-              <Printer size={20} /> Download PDF
+              <FileText size={20} /> Download Scorecard (TXT)
             </button>
             <button onClick={() => { setPhase('setup'); }} 
               className={`flex-1 py-4 rounded-xl font-bold transition-all border active:scale-95 ${th('bg-white/10 text-white hover:bg-white/20 border-white/10', 'bg-white text-slate-800 hover:bg-slate-100 border-slate-300 shadow-sm')}`}>
@@ -652,7 +711,7 @@ export default function App() {
         </>
       )}
 
-      <div className="w-full max-w-2xl flex flex-col h-full gap-4 relative z-10 pb-[420px] sm:pb-96">
+      <div className="w-full max-w-2xl flex flex-col h-full gap-4 relative z-10 pb-[440px] sm:pb-96">
         
         {/* HEADER */}
         <header className={`${th('bg-white/[0.03] border-white/10', 'bg-white border-slate-200 shadow-sm')} border rounded-2xl p-4 flex justify-between items-center transition-colors`}>
@@ -880,18 +939,18 @@ export default function App() {
           )}
 
           {/* Runs Pad */}
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-3">
-            {[0, 1, 2, 3].map(run => (
+          <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 sm:gap-3">
+            {[0, 1, 2, 3, 4, 5, 6].map(run => (
               <button key={run} onClick={() => handleScoreInput(run)}
-                className={`py-5 sm:py-6 rounded-xl text-xl sm:text-2xl font-bold transition-all active:scale-95 border ${
+                className={`py-4 sm:py-5 rounded-xl text-xl sm:text-2xl font-bold transition-all active:scale-95 border ${
+                  run === 4 ? th('bg-blue-600/20 border-blue-500/30 text-blue-400', 'bg-blue-50 border-blue-200 text-blue-700 shadow-sm') :
+                  run === 6 ? th('bg-emerald-600/20 border-emerald-500/30 text-emerald-400', 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-sm') :
                   th('bg-white/10 hover:bg-white/20 border-white/10 text-white', 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800 shadow-sm')
                 }`}
               >
                 {run}
               </button>
             ))}
-            <button onClick={() => handleScoreInput(4)} className={`py-5 sm:py-6 rounded-xl text-xl sm:text-2xl font-bold transition-all active:scale-95 border ${th('bg-blue-600/20 hover:bg-blue-600/40 border-blue-500/30 text-blue-400', 'bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700 shadow-sm')}`}>4</button>
-            <button onClick={() => handleScoreInput(6)} className={`py-5 sm:py-6 rounded-xl text-xl sm:text-2xl font-bold transition-all active:scale-95 border ${th('bg-emerald-600/20 hover:bg-emerald-600/40 border-emerald-500/30 text-emerald-400', 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700 shadow-sm')}`}>6</button>
           </div>
 
         </div>
@@ -1011,12 +1070,12 @@ export default function App() {
                   <div>
                     <div className={`flex justify-between items-center text-[10px] sm:text-xs font-bold uppercase tracking-widest mb-3 pb-2 border-b ${th('border-white/10 text-slate-500', 'border-slate-200 text-slate-500')}`}>
                       <span className="flex-1">Batter</span>
-                      <div className="flex justify-end gap-2 sm:gap-3 text-right">
+                      <div className="flex justify-end gap-2 sm:gap-3 text-right w-40 sm:w-48">
                         <span className="w-5 sm:w-6 text-right">R</span>
                         <span className="w-5 sm:w-6 text-right">B</span>
-                        <span className="w-4 sm:w-6 text-right hidden sm:block">4s</span>
-                        <span className="w-4 sm:w-6 text-right hidden sm:block">6s</span>
-                        <span className="w-8 sm:w-10 text-right hidden sm:block">SR</span>
+                        <span className="w-4 sm:w-6 text-right">4s</span>
+                        <span className="w-4 sm:w-6 text-right">6s</span>
+                        <span className="w-8 sm:w-10 text-right">SR</span>
                       </div>
                     </div>
 
@@ -1028,12 +1087,12 @@ export default function App() {
                              <span className={`font-semibold text-sm sm:text-base truncate block ${th('text-white', 'text-slate-800')}`}>{batter.name}</span>
                              <span className={`block text-[10px] sm:text-[11px] font-semibold tracking-wide mt-0.5 truncate ${batter.dismissal.includes('Hurt') ? 'text-blue-500' : 'text-red-500'}`}>{batter.dismissal || 'Out'}</span>
                            </div>
-                           <div className="flex justify-end gap-2 sm:gap-3 text-sm sm:text-base items-center">
+                           <div className="flex justify-end gap-2 sm:gap-3 text-sm sm:text-base items-center w-40 sm:w-48">
                               <span className={`font-black w-5 sm:w-6 text-right ${th('text-white', 'text-slate-900')}`}>{batter.runs}</span>
                               <span className="text-slate-400 w-5 sm:w-6 text-right">{batter.balls}</span>
-                              <span className="text-slate-400 w-4 sm:w-6 text-right hidden sm:block">{batter.fours}</span>
-                              <span className="text-slate-400 w-4 sm:w-6 text-right hidden sm:block">{batter.sixes}</span>
-                              <span className="text-slate-500 w-8 sm:w-10 text-[10px] sm:text-sm text-right hidden sm:block">{getStrikeRate(batter.runs, batter.balls)}</span>
+                              <span className="text-slate-400 w-4 sm:w-6 text-right">{batter.fours}</span>
+                              <span className="text-slate-400 w-4 sm:w-6 text-right">{batter.sixes}</span>
+                              <span className="text-slate-500 w-8 sm:w-10 text-[10px] sm:text-sm text-right">{getStrikeRate(batter.runs, batter.balls)}</span>
                            </div>
                         </div>
                       ))}
@@ -1048,12 +1107,12 @@ export default function App() {
                              </div>
                              <span className="block text-[10px] sm:text-[11px] text-emerald-500 font-bold uppercase tracking-widest mt-0.5">Not Out</span>
                            </div>
-                           <div className="flex justify-end gap-2 sm:gap-3 text-sm sm:text-base items-center">
+                           <div className="flex justify-end gap-2 sm:gap-3 text-sm sm:text-base items-center w-40 sm:w-48">
                               <span className={`font-black w-5 sm:w-6 text-right ${th('text-white', 'text-slate-900')}`}>{batter.runs}</span>
                               <span className="text-slate-500 w-5 sm:w-6 text-right font-medium">{batter.balls}</span>
-                              <span className="text-slate-500 w-4 sm:w-6 text-right font-medium hidden sm:block">{batter.fours}</span>
-                              <span className="text-slate-500 w-4 sm:w-6 text-right font-medium hidden sm:block">{batter.sixes}</span>
-                              <span className="text-slate-500 w-8 sm:w-10 text-[10px] sm:text-sm text-right hidden sm:block">{getStrikeRate(batter.runs, batter.balls)}</span>
+                              <span className="text-slate-500 w-4 sm:w-6 text-right font-medium">{batter.fours}</span>
+                              <span className="text-slate-500 w-4 sm:w-6 text-right font-medium">{batter.sixes}</span>
+                              <span className="text-slate-500 w-8 sm:w-10 text-[10px] sm:text-sm text-right">{getStrikeRate(batter.runs, batter.balls)}</span>
                            </div>
                         </div>
                       ))}
@@ -1080,7 +1139,7 @@ export default function App() {
                         <span className="w-6 sm:w-8 text-right">O</span>
                         <span className="w-6 sm:w-8 text-right">R</span>
                         <span className="w-6 sm:w-8 text-right">W</span>
-                        <span className="w-8 sm:w-10 text-right hidden sm:block">ECO</span>
+                        <span className="w-8 sm:w-10 text-right">ECO</span>
                       </div>
                     </div>
 
@@ -1096,7 +1155,7 @@ export default function App() {
                                 <span className="text-slate-400 w-6 sm:w-8 text-right font-medium">{bowler.overs.toFixed(1)}</span>
                                 <span className="text-slate-400 w-6 sm:w-8 text-right font-medium">{bowler.runs}</span>
                                 <span className={`font-black w-6 sm:w-8 text-right ${th('text-white', 'text-slate-900')}`}>{bowler.wickets}</span>
-                                <span className="text-slate-500 w-8 sm:w-10 text-[10px] sm:text-sm text-right hidden sm:block">{eco}</span>
+                                <span className="text-slate-500 w-8 sm:w-10 text-[10px] sm:text-sm text-right">{eco}</span>
                              </div>
                           </div>
                         );
