@@ -3,7 +3,7 @@ import {
   Trophy, Activity, Target, Clock, RotateCcw,
   Zap, PlayCircle, Info, BarChart2, Edit3, Check, ChevronRight, AlertCircle,
   Sun, Moon, Download, Printer, BookmarkPlus, X, History, ArrowLeft, Trash2, ArrowRightLeft,
-  LogOut, List, FileText, Table
+  LogOut, List, FileText, Table, Share2, Users, Award, DownloadCloud
 } from 'lucide-react';
 
 // --- INITIAL STATES ---
@@ -12,52 +12,83 @@ const INITIAL_SETUP = {
   awayTeam: 'Chennai Super Kings',
   overs: 20,
   tossWinner: 'Mumbai Indians',
-  electedTo: 'bat'
+  electedTo: 'bat',
+  homeSquad: Array.from({length: 11}, (_, i) => `Player ${i+1}`),
+  awaySquad: Array.from({length: 11}, (_, i) => `Player ${i+1}`)
 };
 
-const getInitialGameState = (setup, innings = 1, target = null) => ({
-  innings,
-  battingTeam: setup.electedTo === 'bat' 
-    ? (innings === 1 ? setup.tossWinner : (setup.tossWinner === setup.homeTeam ? setup.awayTeam : setup.homeTeam))
-    : (innings === 1 ? (setup.tossWinner === setup.homeTeam ? setup.awayTeam : setup.homeTeam) : setup.tossWinner),
-  bowlingTeam: setup.electedTo === 'bowl'
-    ? (innings === 1 ? setup.tossWinner : (setup.tossWinner === setup.homeTeam ? setup.awayTeam : setup.homeTeam))
-    : (innings === 1 ? (setup.tossWinner === setup.homeTeam ? setup.awayTeam : setup.homeTeam) : setup.tossWinner),
-  score: 0,
-  wickets: 0,
-  balls: 0, 
-  target: target,
-  striker: { name: 'Batter 1', runs: 0, balls: 0, fours: 0, sixes: 0 },
-  nonStriker: { name: 'Batter 2', runs: 0, balls: 0, fours: 0, sixes: 0 },
-  partnership: { runs: 0, balls: 0 },
-  outBatters: [], 
-  fow: [], // Fall of wickets: { score, wickets, over, batter }
-  bowlers: [{ name: 'Bowler 1', overs: 0, balls: 0, runs: 0, wickets: 0 }], 
-  bowler: { name: 'Bowler 1', overs: 0, balls: 0, runs: 0, wickets: 0 }, 
-  thisOver: [],
-  timeline: [], // Array of string logs
-  batterCount: 2,
-});
+const getInitialGameState = (setup, innings = 1, target = null) => {
+  const isHomeBatting = setup.electedTo === 'bat' 
+    ? (innings === 1 ? setup.tossWinner === setup.homeTeam : setup.tossWinner !== setup.homeTeam)
+    : (innings === 1 ? setup.tossWinner !== setup.homeTeam : setup.tossWinner === setup.homeTeam);
+
+  const battingSquad = isHomeBatting ? setup.homeSquad : setup.awaySquad;
+  const bowlingSquad = isHomeBatting ? setup.awaySquad : setup.homeSquad;
+
+  return {
+    innings,
+    battingTeam: isHomeBatting ? setup.homeTeam : setup.awayTeam,
+    bowlingTeam: isHomeBatting ? setup.awayTeam : setup.homeTeam,
+    score: 0,
+    wickets: 0,
+    balls: 0, 
+    target: target,
+    striker: { name: battingSquad[0] || 'Batter 1', runs: 0, balls: 0, fours: 0, sixes: 0 },
+    nonStriker: { name: battingSquad[1] || 'Batter 2', runs: 0, balls: 0, fours: 0, sixes: 0 },
+    partnership: { runs: 0, balls: 0 },
+    outBatters: [], 
+    fow: [], 
+    bowlers: [{ name: bowlingSquad[10] || 'Bowler 1', overs: 0, balls: 0, runs: 0, wickets: 0 }], 
+    bowler: { name: bowlingSquad[10] || 'Bowler 1', overs: 0, balls: 0, runs: 0, wickets: 0 }, 
+    thisOver: [],
+    timeline: [], 
+    batterCount: 2,
+    battingSquad,
+    bowlingSquad,
+    runRateHistory: []
+  };
+};
 
 export default function App() {
   // --- APP STATE ---
-  const [isDark, setIsDark] = useState(false); // Default to Light Theme
+  const [isDark, setIsDark] = useState(false); 
   const th = (darkClasses, lightClasses) => isDark ? darkClasses : lightClasses;
 
-  const [phase, setPhase] = useState('setup'); // setup, playing, over_break, innings_break, match_over, history
+  const [phase, setPhase] = useState('setup'); // setup, squads, playing, over_break, innings_break, match_over, history
   const [setup, setSetup] = useState(INITIAL_SETUP);
   const [game, setGame] = useState(null);
   const [firstInningsData, setFirstInningsData] = useState(null); 
   const [history, setHistory] = useState([]);
   
-  // Modals & Toggles
+  // Modals & Notifications
   const [activeExtra, setActiveExtra] = useState(null); 
   const [isWicket, setIsWicket] = useState(false);
-  const [pendingWicket, setPendingWicket] = useState(null); // { runs, activeExtra }
+  const [pendingWicket, setPendingWicket] = useState(null);
   const [editModal, setEditModal] = useState({ isOpen: false, type: '', value: '' });
-  const [retireModal, setRetireModal] = useState(null); // 'striker' or 'nonStriker'
+  const [retireModal, setRetireModal] = useState(null); 
   const [showScorecard, setShowScorecard] = useState(false); 
-  const [scorecardTab, setScorecardTab] = useState(1); // 1, 2, or 'timeline'
+  const [scorecardTab, setScorecardTab] = useState(1); 
+  const [milestone, setMilestone] = useState(null);
+  const [toast, setToast] = useState('');
+  
+  // PWA Install Prompt State
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
+
+  useEffect(() => {
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    });
+  }, []);
+
+  // Clear Alerts automatically
+  useEffect(() => {
+    if (milestone) { const t = setTimeout(() => setMilestone(null), 4000); return () => clearTimeout(t); }
+  }, [milestone]);
+
+  useEffect(() => {
+    if (toast) { const t = setTimeout(() => setToast(''), 3000); return () => clearTimeout(t); }
+  }, [toast]);
 
   // --- PERSISTENCE LOGIC (AUTO-SAVE) ---
   const [hasLiveMatch, setHasLiveMatch] = useState(false);
@@ -68,7 +99,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (phase !== 'setup' && phase !== 'history') {
+    if (phase !== 'setup' && phase !== 'history' && phase !== 'squads') {
       localStorage.setItem('cricketLiveMatch', JSON.stringify({ phase, game, firstInningsData, setup, history }));
     }
   }, [phase, game, firstInningsData, setup, history]);
@@ -135,6 +166,8 @@ export default function App() {
     }
   };
 
+  const goToSquads = () => setPhase('squads');
+
   const startMatch = () => {
     setGame(getInitialGameState(setup, 1));
     setHistory([]);
@@ -144,6 +177,14 @@ export default function App() {
 
   const formatOvers = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
   const getStrikeRate = (runs, balls) => balls > 0 ? ((runs / balls) * 100).toFixed(1) : '0.0';
+  const calcCRR = (score, balls) => balls > 0 ? (score / balls) * 6 : 0;
+  const calcRRR = (score, balls, target, totalOvers) => {
+    if (!target) return 0;
+    const runsNeeded = target - score;
+    const ballsLeft = (totalOvers * 6) - balls;
+    if (ballsLeft <= 0) return 0;
+    return Math.max(0, (runsNeeded / ballsLeft) * 6);
+  };
 
   const getMatchResultText = (finalGame) => {
     if (!finalGame || !finalGame.target) return "";
@@ -152,6 +193,18 @@ export default function App() {
     return isTie ? "Match Tied!" : 
            isChasingTeamWin ? `${finalGame.battingTeam} won the match!` : 
            `${finalGame.bowlingTeam} won the match!`;
+  };
+
+  const handleShare = async () => {
+    if (!game) return;
+    const text = `🏏 LIVE: ${game.battingTeam} ${game.score}/${game.wickets} (${formatOvers(game.balls)} ov)\n🏏 ${game.striker.name}: ${game.striker.runs}*\n🏏 ${game.nonStriker.name}: ${game.nonStriker.runs}*\n${game.target ? `Target: ${game.target}` : '1st Innings'}`;
+    
+    if (navigator.share) {
+      try { await navigator.share({ title: 'Cricket Score', text }); } catch (e) {}
+    } else {
+      navigator.clipboard.writeText(text);
+      setToast("Score copied to clipboard!");
+    }
   };
 
   // --- DIRECT FILE DOWNLOAD LOGIC (CSV) ---
@@ -189,7 +242,6 @@ export default function App() {
     content += buildInningsCSV(firstInningsData, 1);
     content += buildInningsCSV(game, 2);
 
-    // Create a Blob from the text and trigger a direct CSV download
     const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -271,7 +323,6 @@ export default function App() {
 
       g.striker.dismissal = dismissalStr;
 
-      // Fall of Wicket Record
       g.fow.push({
         score: g.score + teamRuns,
         wickets: g.wickets,
@@ -280,10 +331,10 @@ export default function App() {
       });
 
       g.outBatters.push({ ...g.striker });
-      g.partnership = { runs: 0, balls: 0 }; // Reset Partnership
+      g.partnership = { runs: 0, balls: 0 }; 
 
       g.batterCount += 1;
-      g.striker = { name: `Batter ${g.batterCount}`, runs: 0, balls: 0, fours: 0, sixes: 0 };
+      g.striker = { name: g.battingSquad[g.batterCount-1] || `Batter ${g.batterCount}`, runs: 0, balls: 0, fours: 0, sixes: 0 };
     }
 
     // Update Totals
@@ -293,17 +344,23 @@ export default function App() {
       g.bowler.balls += 1;
     }
     g.thisOver.push(extrasLog);
-    g.timeline.unshift(ballLogText); // Add to timeline
+    g.timeline.unshift(ballLogText); 
 
     // Update Partnership
     if (!isWkt || (isWkt && isLegalBall)) g.partnership.balls += (isLegalBall ? 1 : 0);
     g.partnership.runs += teamRuns; 
 
     // Update Batter
+    const prevBatterRuns = g.striker.runs;
     g.striker.runs += batterRuns;
     if (isLegalBall && !['b', 'lb'].includes(extraType)) g.striker.balls += 1;
     if (batterRuns === 4) g.striker.fours += 1;
     if (batterRuns === 6) g.striker.sixes += 1;
+
+    // Check for Milestones
+    if (prevBatterRuns < 50 && g.striker.runs >= 50) setMilestone({ name: g.striker.name, runs: 50 });
+    else if (prevBatterRuns < 100 && g.striker.runs >= 100) setMilestone({ name: g.striker.name, runs: 100 });
+    else if (prevBatterRuns < 150 && g.striker.runs >= 150) setMilestone({ name: g.striker.name, runs: 150 });
 
     // Update Bowler
     g.bowler.runs += bowlerRuns;
@@ -327,6 +384,15 @@ export default function App() {
     setActiveExtra(null);
     setIsWicket(false);
     setPendingWicket(null);
+
+    // Record Run Rate History at end of Over
+    if (isLegalBall && g.balls > 0 && g.balls % 6 === 0) {
+      g.runRateHistory.push({
+        over: g.balls / 6,
+        crr: calcCRR(g.score, g.balls),
+        rrr: calcRRR(g.score, g.balls, g.target, setup.overs)
+      });
+    }
 
     // End Phase Checks
     const isTargetReached = g.innings === 2 && g.score >= g.target;
@@ -371,13 +437,12 @@ export default function App() {
     const newHistory = [matchRecord, ...matchHistory];
     setMatchHistory(newHistory);
     localStorage.setItem('cricketHistory', JSON.stringify(newHistory));
-    localStorage.removeItem('cricketLiveMatch'); // Clear live cache
+    localStorage.removeItem('cricketLiveMatch'); 
     setHasLiveMatch(false);
     setPhase('match_over');
   };
 
   const handleRetire = (type) => {
-    // type: 'Hurt' or 'Out'
     setHistory(prev => [...prev, JSON.parse(JSON.stringify(game))]);
     let g = { ...game };
     const batterKey = retireModal;
@@ -386,7 +451,7 @@ export default function App() {
     g.outBatters.push({ ...g[batterKey] });
     
     g.batterCount += 1;
-    g[batterKey] = { name: `Batter ${g.batterCount}`, runs: 0, balls: 0, fours: 0, sixes: 0 };
+    g[batterKey] = { name: g.battingSquad[g.batterCount-1] || `Batter ${g.batterCount}`, runs: 0, balls: 0, fours: 0, sixes: 0 };
     g.partnership = { runs: 0, balls: 0 };
     
     if (type === 'Out') {
@@ -486,7 +551,32 @@ export default function App() {
     return ((runsNeeded / ballsLeft) * 6).toFixed(2);
   };
 
-  // --- UI COMPONENTS ---
+  // --- SUB COMPONENTS ---
+  const RunRateChart = ({ history, totalOvers }) => {
+    if (!history || history.length === 0) return null;
+    const maxRate = Math.max(12, ...history.map(h => Math.max(h.crr, h.rrr)));
+    
+    const ptsCRR = history.map(h => `${(h.over / totalOvers) * 100},${50 - (h.crr / maxRate) * 50}`).join(' ');
+    const ptsRRR = history.map(h => `${(h.over / totalOvers) * 100},${50 - (h.rrr / maxRate) * 50}`).join(' ');
+
+    return (
+      <div className={`mt-4 pt-4 border-t ${th('border-white/10', 'border-slate-200')}`}>
+        <div className="flex justify-between items-center text-[10px] uppercase font-bold tracking-widest mb-3">
+          <span className="text-blue-500">Current RR</span>
+          <span className="text-slate-400">Run Rate Trends</span>
+          <span className="text-red-500">Required RR</span>
+        </div>
+        <svg viewBox="0 0 100 50" className="w-full h-16 sm:h-24 overflow-visible" preserveAspectRatio="none">
+            <line x1="0" y1="25" x2="100" y2="25" stroke="currentColor" className="opacity-10" strokeDasharray="2" strokeWidth="0.5" />
+            <line x1="0" y1="50" x2="100" y2="50" stroke="currentColor" className="opacity-20" strokeWidth="0.5" />
+            <polyline fill="none" stroke="#3b82f6" strokeWidth="1.5" points={`0,50 ${ptsCRR}`} strokeLinecap="round" strokeLinejoin="round" />
+            <polyline fill="none" stroke="#ef4444" strokeWidth="1.5" strokeDasharray="1.5" points={`0,${50 - (history[0]?.rrr / maxRate)*50 || 50} ${ptsRRR}`} strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </div>
+    );
+  };
+
+  // --- UI SCREENS ---
 
   if (phase === 'history') {
     return (
@@ -555,8 +645,15 @@ export default function App() {
           </div>
         )}
 
-        <div className={`w-full max-w-md ${th('bg-white/[0.03] border-white/10', 'bg-white border-slate-200 shadow-xl')} border rounded-3xl p-6 sm:p-8 backdrop-blur-xl transition-colors`}>
+        <div className={`w-full max-w-md ${th('bg-white/[0.03] border-white/10', 'bg-white border-slate-200 shadow-xl')} border rounded-3xl p-6 sm:p-8 backdrop-blur-xl transition-colors relative`}>
           
+          {/* Optional Install Button for PWA */}
+          {deferredPrompt && (
+             <button onClick={() => deferredPrompt.prompt()} className="absolute -top-12 right-0 flex items-center gap-2 px-4 py-2 bg-emerald-500 text-white rounded-full font-bold shadow-lg shadow-emerald-500/20 hover:bg-emerald-400 text-sm">
+               <DownloadCloud size={16} /> Install App
+             </button>
+          )}
+
           <div className="flex items-center justify-between mb-8">
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 bg-blue-600 rounded-xl flex items-center justify-center shadow-lg shadow-blue-500/20 text-white">
@@ -630,10 +727,69 @@ export default function App() {
               </div>
             </div>
 
-            <button onClick={startMatch} className="w-full mt-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl font-bold text-lg shadow-lg shadow-blue-600/20 active:scale-95 transition-all flex justify-center items-center gap-2">
-              Start Match <ChevronRight size={20} />
+            <button onClick={goToSquads} className="w-full mt-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl font-bold text-lg shadow-lg shadow-blue-600/20 active:scale-95 transition-all flex justify-center items-center gap-2">
+              Next: Playing XI <ChevronRight size={20} />
             </button>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  // --- SQUAD SETUP SCREEN ---
+  if (phase === 'squads') {
+    const updateSquad = (team, index, name) => {
+      const newSquad = [...setup[team]];
+      newSquad[index] = name;
+      setSetup({...setup, [team]: newSquad});
+    };
+
+    return (
+      <div className={`min-h-screen ${th('bg-[#0b0f19] text-slate-200', 'bg-slate-50 text-slate-800')} p-4 sm:p-6 transition-colors`}>
+        <div className="max-w-4xl mx-auto flex flex-col h-full">
+          <div className="flex items-center justify-between mb-6">
+            <button onClick={() => setPhase('setup')} className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-all ${th('bg-white/10 hover:bg-white/20 text-white', 'bg-white hover:bg-slate-100 text-slate-800 shadow-sm')}`}>
+              <ArrowLeft size={18} /> Back
+            </button>
+            <div className="text-right">
+              <h1 className={`text-2xl font-black ${th('text-white', 'text-slate-900')}`}>Playing XI</h1>
+              <p className={`text-sm ${th('text-slate-400', 'text-slate-500')}`}>Set up squads for auto-fill</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+             {/* Home Squad */}
+             <div className={`${th('bg-white/[0.03] border-white/10', 'bg-white border-slate-200')} border rounded-3xl p-5 shadow-sm`}>
+               <h3 className="font-black text-blue-500 mb-4 flex items-center gap-2 border-b pb-3 border-blue-500/20"><Users size={18}/> {setup.homeTeam}</h3>
+               <div className="space-y-2">
+                 {setup.homeSquad.map((player, idx) => (
+                    <div key={`h-${idx}`} className="flex items-center gap-3">
+                      <span className={`w-5 text-right text-xs font-bold ${th('text-slate-500', 'text-slate-400')}`}>{idx+1}</span>
+                      <input value={player} onChange={(e) => updateSquad('homeSquad', idx, e.target.value)}
+                        className={`flex-1 ${th('bg-black/20 border-white/5 text-white', 'bg-slate-50 border-slate-200 text-slate-900')} border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500`} />
+                    </div>
+                 ))}
+               </div>
+             </div>
+
+             {/* Away Squad */}
+             <div className={`${th('bg-white/[0.03] border-white/10', 'bg-white border-slate-200')} border rounded-3xl p-5 shadow-sm`}>
+               <h3 className="font-black text-indigo-500 mb-4 flex items-center gap-2 border-b pb-3 border-indigo-500/20"><Users size={18}/> {setup.awayTeam}</h3>
+               <div className="space-y-2">
+                 {setup.awaySquad.map((player, idx) => (
+                    <div key={`a-${idx}`} className="flex items-center gap-3">
+                      <span className={`w-5 text-right text-xs font-bold ${th('text-slate-500', 'text-slate-400')}`}>{idx+1}</span>
+                      <input value={player} onChange={(e) => updateSquad('awaySquad', idx, e.target.value)}
+                        className={`flex-1 ${th('bg-black/20 border-white/5 text-white', 'bg-slate-50 border-slate-200 text-slate-900')} border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500`} />
+                    </div>
+                 ))}
+               </div>
+             </div>
+          </div>
+
+          <button onClick={startMatch} className="w-full max-w-md mx-auto py-4 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-white rounded-xl font-bold text-lg shadow-lg shadow-emerald-500/20 active:scale-95 transition-all flex justify-center items-center gap-2">
+             <PlayCircle size={20} /> Play Ball
+          </button>
         </div>
       </div>
     );
@@ -697,6 +853,20 @@ export default function App() {
         </>
       )}
 
+      {/* Global Milestone Toast */}
+      {milestone && (
+        <div className="fixed top-12 left-1/2 -translate-x-1/2 bg-yellow-400 text-yellow-900 px-6 py-3 rounded-full font-black text-lg sm:text-xl shadow-[0_0_40px_rgba(250,204,21,0.6)] z-50 animate-bounce flex items-center gap-3">
+          <Award size={24} /> {milestone.name} reaches {milestone.runs}!
+        </div>
+      )}
+
+      {/* General Toast */}
+      {toast && (
+        <div className="fixed bottom-32 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-5 py-2.5 rounded-xl font-bold text-sm shadow-xl z-50 animate-fade-in-up">
+          {toast}
+        </div>
+      )}
+
       <div className="w-full max-w-2xl flex flex-col h-full gap-4 relative z-10 pb-[440px] sm:pb-96">
         
         {/* HEADER */}
@@ -712,12 +882,18 @@ export default function App() {
               {game.battingTeam} <span className="text-slate-400 font-normal px-1">vs</span> {game.bowlingTeam}
             </span>
           </div>
-          {game.target && (
-            <div className={`text-right ${th('bg-white/5 border-white/5', 'bg-slate-50 border-slate-200')} px-3 py-1.5 rounded-lg border`}>
-              <span className="block text-[10px] text-slate-400 uppercase tracking-widest">Target</span>
-              <span className={`font-black ${th('text-white', 'text-slate-900')}`}>{game.target}</span>
-            </div>
-          )}
+          
+          <div className="flex items-center gap-3">
+            <button onClick={handleShare} className={`p-2 rounded-xl transition-all ${th('bg-blue-500/20 text-blue-400 hover:bg-blue-500/30', 'bg-blue-50 text-blue-600 hover:bg-blue-100')}`}>
+              <Share2 size={18} />
+            </button>
+            {game.target && (
+              <div className={`text-right ${th('bg-white/5 border-white/5', 'bg-slate-50 border-slate-200')} px-3 py-1.5 rounded-lg border`}>
+                <span className="block text-[10px] text-slate-400 uppercase tracking-widest">Target</span>
+                <span className={`font-black ${th('text-white', 'text-slate-900')}`}>{game.target}</span>
+              </div>
+            )}
+          </div>
         </header>
 
         {/* MAIN SCORE */}
@@ -765,6 +941,9 @@ export default function App() {
                    Req RR: {getRRR()}
                  </span>
                </div>
+               
+               {/* Run Rate Chart embedded here */}
+               <RunRateChart history={game.runRateHistory} totalOvers={setup.overs} />
             </div>
           )}
         </div>
@@ -1162,16 +1341,15 @@ export default function App() {
           <div className={`${th('bg-[#1a1f2e] border-white/10', 'bg-white border-slate-200')} border p-6 rounded-3xl w-full max-w-sm shadow-2xl`}>
             <h3 className={`text-lg font-bold mb-4 capitalize ${th('text-white', 'text-slate-900')}`}>Edit {editModal.type.replace(/([A-Z])/g, ' $1').trim()}</h3>
             
-            {/* Quick Select Roster Chips */}
+            {/* Quick Select Roster Chips based on Squad */}
             {(() => {
-              const currentTeam = editModal.type === 'bowler' ? game.bowlingTeam : game.battingTeam;
-              const teamPlayers = teamsDb[currentTeam] || [];
-              if (teamPlayers.length > 0) {
+              const currentTeam = editModal.type === 'bowler' ? game.bowlingSquad : game.battingSquad;
+              if (currentTeam.length > 0) {
                 return (
                   <div className="mb-4">
-                    <span className={`text-[10px] uppercase font-bold tracking-wider mb-2 block ${th('text-slate-500', 'text-slate-400')}`}>{currentTeam} Roster</span>
+                    <span className={`text-[10px] uppercase font-bold tracking-wider mb-2 block ${th('text-slate-500', 'text-slate-400')}`}>Select from Playing XI</span>
                     <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto pr-2" style={{ scrollbarWidth: 'thin' }}>
-                      {teamPlayers.map(player => (
+                      {currentTeam.map(player => (
                         <button key={player} onClick={() => setEditModal({...editModal, value: player})} 
                           className={`text-xs px-3 py-1.5 rounded-full font-medium transition-colors border ${th('bg-white/5 border-white/10 text-slate-300 hover:bg-white/10', 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200')}`}>
                           {player}
@@ -1185,8 +1363,8 @@ export default function App() {
             })()}
 
             <input type="text" value={editModal.value} onChange={(e) => setEditModal({...editModal, value: e.target.value})} autoFocus
-              className={`w-full ${th('bg-black/30 border-white/10 text-white', 'bg-slate-50 border-slate-300 text-slate-900')} border rounded-xl px-4 py-3 mb-5 focus:outline-none focus:border-blue-500`} 
-              placeholder="Enter player name" />
+              className={`w-full ${th('bg-black/30 border-white/10 text-white', 'bg-slate-50 border-slate-300 text-slate-900')} border rounded-xl px-4 py-3 mb-5 focus:outline-none focus:border-blue-500 mt-2`} 
+              placeholder="Or type custom name" />
             
             <div className="flex gap-3">
               <button onClick={() => setEditModal({ isOpen: false, type: '', value: '' })} className={`flex-1 py-3 rounded-xl font-semibold transition-colors ${th('bg-white/5 text-slate-300 hover:bg-white/10', 'bg-slate-100 text-slate-700 hover:bg-slate-200')}`}>Cancel</button>
