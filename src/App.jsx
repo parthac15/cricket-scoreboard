@@ -294,7 +294,7 @@ export default function App() {
     if (!cleanId) return;
     setMatchId(cleanId);
     setIsSpectator(true);
-    setPhase('playing'); // We force the phase change, the snapshot will overwrite if needed
+    setPhase('playing'); 
   };
 
   const formatOvers = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
@@ -928,6 +928,28 @@ export default function App() {
                <Radio size={20} /> Start & Broadcast Live
             </button>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  // --- LOADING GUARD (PREVENTS WHITE SCREEN CRASH) ---
+  if (!game && (phase === 'playing' || phase === 'over_break' || phase === 'innings_break' || phase === 'match_over')) {
+    return (
+      <div className={`min-h-screen ${th('bg-[#0b0f19] text-slate-200', 'bg-slate-50 text-slate-800')} p-4 flex flex-col items-center justify-center transition-colors`}>
+        <div className={`p-8 rounded-3xl border text-center max-w-sm w-full ${th('bg-white/[0.03] border-white/10 shadow-xl', 'bg-white border-slate-200 shadow-xl')}`}>
+          <div className="w-16 h-16 bg-blue-500/20 text-blue-500 rounded-full flex items-center justify-center mx-auto mb-6 animate-pulse">
+            <Radio size={32} />
+          </div>
+          <h2 className={`text-2xl font-black mb-3 ${th('text-white', 'text-slate-900')}`}>Syncing...</h2>
+          <p className={`text-sm mb-8 ${th('text-slate-400', 'text-slate-500')}`}>
+            Connecting to the live broadcast. Please wait for the data to load.
+          </p>
+          <button 
+            onClick={() => { setPhase('setup'); setMatchId(null); setIsSpectator(false); }} 
+            className={`w-full py-3 rounded-xl font-bold transition-all ${th('bg-white/10 text-white hover:bg-white/20', 'bg-slate-100 text-slate-700 hover:bg-slate-200')}`}>
+            Cancel
+          </button>
         </div>
       </div>
     );
