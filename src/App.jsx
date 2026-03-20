@@ -541,6 +541,16 @@ export default function App() {
     setEditModal({ isOpen: false, type: '', value: '' });
   };
 
+  // --- GETTERS ---
+  const getCRR = () => game.balls > 0 ? ((game.score / game.balls) * 6).toFixed(2) : '0.00';
+  const getRRR = () => {
+    if (game.innings === 1 || !game.target) return '0.00';
+    const runsNeeded = game.target - game.score;
+    const ballsLeft = (setup.overs * 6) - game.balls;
+    if (ballsLeft <= 0) return '0.00';
+    return ((runsNeeded / ballsLeft) * 6).toFixed(2);
+  };
+
   // --- SUB COMPONENTS ---
   const RunRateChart = ({ history, totalOvers }) => {
     if (!history || history.length === 0) return null;
@@ -655,9 +665,8 @@ export default function App() {
               </div>
             </div>
             <div className="flex gap-2">
-              <button onClick={() => setPhase('history')} className={`p-2.5 rounded-xl transition-all ${th('bg-white/10 text-white hover:bg-white/20', 'bg-slate-100 text-slate-700 hover:bg-slate-200')} group relative`}>
+              <button onClick={() => setPhase('history')} className={`p-2.5 rounded-xl transition-all ${th('bg-white/10 text-white hover:bg-white/20', 'bg-slate-100 text-slate-700 hover:bg-slate-200')}`}>
                 <History size={20} />
-                <span className="absolute -top-10 left-1/2 -translate-x-1/2 bg-black text-white text-[10px] py-1 px-2 rounded opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none transition-opacity">Match History</span>
               </button>
               <button onClick={() => setIsDark(!isDark)} className={`p-2.5 rounded-xl transition-all ${th('bg-white/10 text-yellow-400 hover:bg-white/20', 'bg-slate-100 text-slate-700 hover:bg-slate-200')}`}>
                 {isDark ? <Sun size={20} /> : <Moon size={20} />}
@@ -1332,6 +1341,7 @@ export default function App() {
           <div className={`${th('bg-[#1a1f2e] border-white/10', 'bg-white border-slate-200')} border p-6 rounded-3xl w-full max-w-sm shadow-2xl`}>
             <h3 className={`text-lg font-bold mb-4 capitalize ${th('text-white', 'text-slate-900')}`}>Edit {editModal.type.replace(/([A-Z])/g, ' $1').trim()}</h3>
             
+            {/* Quick Select Roster Chips based on Squad */}
             {(() => {
               const currentTeam = editModal.type === 'bowler' ? game.bowlingSquad : game.battingSquad;
               if (currentTeam.length > 0) {
