@@ -3,8 +3,41 @@ import {
   Trophy, Activity, Target, Clock, RotateCcw,
   Zap, PlayCircle, Info, BarChart2, Edit3, Check, ChevronRight, AlertCircle,
   Sun, Moon, Download, Printer, BookmarkPlus, X, History, ArrowLeft, Trash2, ArrowRightLeft,
-  LogOut, List, FileText, Table, Share2, Users, Award, DownloadCloud
+  LogOut, List, FileText, Table, Share2, Users, Award, DownloadCloud, Radio, Eye
 } from 'lucide-react';
+
+// --- FIREBASE IMPORTS ---
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
+import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
+
+// --- FIREBASE CONFIGURATION ---
+const getFirebaseConfig = () => {
+  // Uses Canvas environment variables if available, otherwise uses your local keys
+  if (typeof __firebase_config !== 'undefined') return JSON.parse(__firebase_config);
+  
+  return {
+    apiKey: "AIzaSyC4dMZOmUYDUz68i0d2eoyawWKTu1NCklg",
+    authDomain: "cricket-scoreboard-2edae.firebaseapp.com",
+    projectId: "cricket-scoreboard-2edae",
+    storageBucket: "cricket-scoreboard-2edae.firebasestorage.app",
+    messagingSenderId: "991020244440",
+    appId: "1:991020244440:web:2e419a2e8485b8a50aa6ad"
+  };
+};
+
+let app, auth, db, appId;
+try {
+  const config = getFirebaseConfig();
+  if (config && config.apiKey && config.apiKey !== "YOUR_API_KEY") {
+    app = getApps().length === 0 ? initializeApp(config) : getApp();
+    auth = getAuth(app);
+    db = getFirestore(app);
+    appId = typeof __app_id !== 'undefined' ? __app_id : 'cricket-app';
+  }
+} catch (e) {
+  console.warn("Firebase not configured yet.", e);
+}
 
 // --- INITIAL STATES ---
 const INITIAL_SETUP = {
@@ -60,6 +93,12 @@ export default function App() {
   const [firstInningsData, setFirstInningsData] = useState(null); 
   const [history, setHistory] = useState([]);
   
+  // Cloud Sync & Spectator State
+  const [user, setUser] = useState(null);
+  const [matchId, setMatchId] = useState(null);
+  const [isSpectator, setIsSpectator] = useState(false);
+  const [spectatorInput, setSpectatorInput] = useState('');
+
   // Modals & Notifications
   const [activeExtra, setActiveExtra] = useState(null); 
   const [isWicket, setIsWicket] = useState(false);
@@ -74,6 +113,59 @@ export default function App() {
   // PWA Install Prompt State
   const [deferredPrompt, setDeferredPrompt] = useState(null);
 
+  // --- FIREBASE AUTHENTICATION ---
+  useEffect(() => {
+    if (!auth) return;
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (e) { console.error("Auth error", e); }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, setUser);
+    return () => unsubscribe();
+  }, []);
+
+  // --- FIREBASE BROADCAST (WRITE) ---
+  useEffect(() => {
+    if (!db || !user || isSpectator || !matchId) return;
+    if (phase === 'setup' || phase === 'squads' || phase === 'history') return; // Don't broadcast menus
+
+    const matchRef = doc(db, 'artifacts', appId, 'public', 'data', 'matches', matchId);
+    setDoc(matchRef, { phase, game, firstInningsData, setup, lastUpdated: Date.now() }, { merge: true })
+      .catch(e => console.error("Sync error:", e));
+  }, [phase, game, firstInningsData, setup, matchId, user, isSpectator]);
+
+  // --- FIREBASE SPECTATOR (READ) ---
+  useEffect(() => {
+    if (!db || !user || !isSpectator || !matchId) return;
+
+    const matchRef = doc(db, 'artifacts', appId, 'public', 'data', 'matches', matchId);
+    setToast(`Connected to Match: ${matchId}`);
+    
+    const unsub = onSnapshot(matchRef, (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        if (data.phase) setPhase(data.phase);
+        if (data.game) setGame(data.game);
+        if (data.firstInningsData) setFirstInningsData(data.firstInningsData);
+        if (data.setup) setSetup(data.setup);
+      } else {
+        setToast("Live match not found or has ended.");
+      }
+    }, (error) => {
+      console.error("Spectator error:", error);
+      setToast("Connection error.");
+    });
+
+    return () => unsub();
+  }, [matchId, isSpectator, user]);
+
+
   useEffect(() => {
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
@@ -81,7 +173,6 @@ export default function App() {
     });
   }, []);
 
-  // Clear Alerts automatically
   useEffect(() => {
     if (milestone) { const t = setTimeout(() => setMilestone(null), 4000); return () => clearTimeout(t); }
   }, [milestone]);
@@ -99,10 +190,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (phase !== 'setup' && phase !== 'history' && phase !== 'squads') {
-      localStorage.setItem('cricketLiveMatch', JSON.stringify({ phase, game, firstInningsData, setup, history }));
+    // Only auto-save to local storage if we are the Broadcaster
+    if (!isSpectator && phase !== 'setup' && phase !== 'history' && phase !== 'squads') {
+      localStorage.setItem('cricketLiveMatch', JSON.stringify({ phase, game, firstInningsData, setup, history, matchId }));
     }
-  }, [phase, game, firstInningsData, setup, history]);
+  }, [phase, game, firstInningsData, setup, history, matchId, isSpectator]);
 
   const resumeLiveMatch = () => {
     try {
@@ -113,6 +205,8 @@ export default function App() {
         setFirstInningsData(liveData.firstInningsData);
         setSetup(liveData.setup);
         setHistory(liveData.history || []);
+        setMatchId(liveData.matchId || null);
+        setIsSpectator(false);
       }
     } catch (e) {
       console.error("Failed to resume", e);
@@ -123,6 +217,8 @@ export default function App() {
     if (window.confirm("Abandon current match? This cannot be undone.")) {
       localStorage.removeItem('cricketLiveMatch');
       setHasLiveMatch(false);
+      setMatchId(null);
+      setIsSpectator(false);
     }
   };
 
@@ -168,11 +264,37 @@ export default function App() {
 
   const goToSquads = () => setPhase('squads');
 
-  const startMatch = () => {
+  const startMatch = (broadcast = false) => {
+    if (broadcast) {
+      if (!db) {
+        alert("Firebase is not configured! Please set up Firebase to broadcast live.");
+        return;
+      }
+      const newMatchId = Math.random().toString(36).substring(2, 8).toUpperCase();
+      setMatchId(newMatchId);
+      setIsSpectator(false);
+      setToast(`Broadcasting Live! Match ID: ${newMatchId}`);
+    } else {
+      setMatchId(null);
+      setIsSpectator(false);
+    }
+
     setGame(getInitialGameState(setup, 1));
     setHistory([]);
     setFirstInningsData(null);
     setPhase('playing');
+  };
+
+  const joinAsSpectator = () => {
+    if (!db) {
+      alert("Firebase is not configured! Spectator mode requires a database.");
+      return;
+    }
+    const cleanId = spectatorInput.trim().toUpperCase();
+    if (!cleanId) return;
+    setMatchId(cleanId);
+    setIsSpectator(true);
+    setPhase('playing'); // We force the phase change, the snapshot will overwrite if needed
   };
 
   const formatOvers = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
@@ -197,17 +319,17 @@ export default function App() {
 
   const handleShare = async () => {
     if (!game) return;
-    const text = `🏏 LIVE: ${game.battingTeam} ${game.score}/${game.wickets} (${formatOvers(game.balls)} ov)\n🏏 ${game.striker.name}: ${game.striker.runs}*\n🏏 ${game.nonStriker.name}: ${game.nonStriker.runs}*\n${game.target ? `Target: ${game.target}` : '1st Innings'}`;
-    
+    let text = `🏏 LIVE: ${game.battingTeam} ${game.score}/${game.wickets} (${formatOvers(game.balls)} ov)\n🏏 ${game.striker.name}: ${game.striker.runs}*\n🏏 ${game.nonStriker.name}: ${game.nonStriker.runs}*\n${game.target ? `Target: ${game.target}` : '1st Innings'}`;
+    if (matchId) text += `\n\n📡 Watch Live - Match ID: ${matchId}`;
+
     if (navigator.share) {
       try { await navigator.share({ title: 'Cricket Score', text }); } catch (e) {}
     } else {
       navigator.clipboard.writeText(text);
-      setToast("Score copied to clipboard!");
+      setToast("Score & Link copied to clipboard!");
     }
   };
 
-  // --- DIRECT FILE DOWNLOAD LOGIC (CSV) ---
   const downloadScorecardCSV = () => {
     if (!firstInningsData || !game) return;
 
@@ -253,8 +375,9 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  // --- CORE SCORING LOGIC ---
+  // --- CORE SCORING LOGIC (Only active if NOT spectator) ---
   const handleScoreInput = (runs) => {
+    if (isSpectator) return;
     if (isWicket) {
       setPendingWicket({ runs, activeExtra });
       return;
@@ -263,6 +386,7 @@ export default function App() {
   };
 
   const executeScore = (runs, extraType, isWkt, wktDetails) => {
+    if (isSpectator) return;
     setHistory(prev => [...prev, JSON.parse(JSON.stringify(game))]);
 
     let g = JSON.parse(JSON.stringify(game));
@@ -281,7 +405,7 @@ export default function App() {
     } else if (extraType === 'nb') {
       isLegalBall = false;
       teamRuns = 1 + runs;
-      batterRuns = runs; // Runs off bat on NB count to batter
+      batterRuns = runs; 
       bowlerRuns = teamRuns;
       extrasLog = runs > 0 ? `NB+${runs}` : 'NB';
     } else if (extraType === 'b' || extraType === 'lb') {
@@ -313,7 +437,6 @@ export default function App() {
       const isRunOut = wktDetails.type === 'Run Out' || wktDetails.type === 'Obstructing Field';
       if (!isRunOut) g.bowler.wickets += 1; 
 
-      // Format Dismissal String
       let dismissalStr = wktDetails.type;
       if (wktDetails.type === 'Bowled') dismissalStr = `b ${g.bowler.name}`;
       else if (wktDetails.type === 'Caught') dismissalStr = `c ${wktDetails.fielder || 'Sub'} b ${g.bowler.name}`;
@@ -380,12 +503,11 @@ export default function App() {
       g.nonStriker = temp;
     }
 
-    // Reset UI State
     setActiveExtra(null);
     setIsWicket(false);
     setPendingWicket(null);
 
-    // Record Run Rate History at end of Over
+    // Record Run Rate History
     if (isLegalBall && g.balls > 0 && g.balls % 6 === 0) {
       g.runRateHistory.push({
         over: g.balls / 6,
@@ -422,6 +544,8 @@ export default function App() {
   };
 
   const finishMatch = (finalGame) => {
+    if (isSpectator) return; // Spectators just watch the match_over screen
+
     const winText = getMatchResultText(finalGame);
     const matchRecord = {
       id: crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 10),
@@ -437,12 +561,14 @@ export default function App() {
     const newHistory = [matchRecord, ...matchHistory];
     setMatchHistory(newHistory);
     localStorage.setItem('cricketHistory', JSON.stringify(newHistory));
+
     localStorage.removeItem('cricketLiveMatch'); 
     setHasLiveMatch(false);
     setPhase('match_over');
   };
 
   const handleRetire = (type) => {
+    if (isSpectator) return;
     setHistory(prev => [...prev, JSON.parse(JSON.stringify(game))]);
     let g = { ...game };
     const batterKey = retireModal;
@@ -471,7 +597,7 @@ export default function App() {
   };
 
   const handleUndo = () => {
-    if (history.length === 0) return;
+    if (isSpectator || history.length === 0) return;
     const previousState = history[history.length - 1];
     setGame(previousState);
     setHistory(history.slice(0, -1));
@@ -480,7 +606,7 @@ export default function App() {
   };
 
   const handleSwapStrike = () => {
-    if (!game) return;
+    if (isSpectator || !game) return;
     setHistory(prev => [...prev, JSON.parse(JSON.stringify(game))]);
     let g = { ...game };
     const temp = g.striker;
@@ -490,6 +616,7 @@ export default function App() {
   };
 
   const startNextOver = (newBowlerName) => {
+    if (isSpectator) return;
     let g = { ...game };
     g.thisOver = [];
     const bName = newBowlerName || 'New Bowler';
@@ -506,6 +633,7 @@ export default function App() {
   };
 
   const startSecondInnings = () => {
+    if (isSpectator) return;
     const target = game.score + 1;
     setFirstInningsData(game); 
     setGame(getInitialGameState(setup, 2, target));
@@ -514,6 +642,7 @@ export default function App() {
   };
 
   const saveEdit = () => {
+    if (isSpectator) return;
     let g = { ...game };
     const newName = editModal.value.trim();
     let currentTeam = '';
@@ -539,16 +668,6 @@ export default function App() {
       }
     }
     setEditModal({ isOpen: false, type: '', value: '' });
-  };
-
-  // --- GETTERS ---
-  const getCRR = () => game.balls > 0 ? ((game.score / game.balls) * 6).toFixed(2) : '0.00';
-  const getRRR = () => {
-    if (game.innings === 1 || !game.target) return '0.00';
-    const runsNeeded = game.target - game.score;
-    const ballsLeft = (setup.overs * 6) - game.balls;
-    if (ballsLeft <= 0) return '0.00';
-    return ((runsNeeded / ballsLeft) * 6).toFixed(2);
   };
 
   // --- SUB COMPONENTS ---
@@ -665,8 +784,9 @@ export default function App() {
               </div>
             </div>
             <div className="flex gap-2">
-              <button onClick={() => setPhase('history')} className={`p-2.5 rounded-xl transition-all ${th('bg-white/10 text-white hover:bg-white/20', 'bg-slate-100 text-slate-700 hover:bg-slate-200')}`}>
+              <button onClick={() => setPhase('history')} className={`p-2.5 rounded-xl transition-all ${th('bg-white/10 text-white hover:bg-white/20', 'bg-slate-100 text-slate-700 hover:bg-slate-200')} group relative`}>
                 <History size={20} />
+                <span className="absolute -top-10 left-1/2 -translate-x-1/2 bg-black text-white text-[10px] py-1 px-2 rounded opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none transition-opacity">Match History</span>
               </button>
               <button onClick={() => setIsDark(!isDark)} className={`p-2.5 rounded-xl transition-all ${th('bg-white/10 text-yellow-400 hover:bg-white/20', 'bg-slate-100 text-slate-700 hover:bg-slate-200')}`}>
                 {isDark ? <Sun size={20} /> : <Moon size={20} />}
@@ -730,6 +850,19 @@ export default function App() {
             <button onClick={goToSquads} className="w-full mt-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl font-bold text-lg shadow-lg shadow-blue-600/20 active:scale-95 transition-all flex justify-center items-center gap-2">
               Next: Playing XI <ChevronRight size={20} />
             </button>
+
+            {/* LIVE BROADCAST / SPECTATOR SECTION */}
+            <div className={`mt-6 pt-6 border-t ${th('border-white/10', 'border-slate-200')}`}>
+              <h3 className={`text-sm font-bold mb-3 ${th('text-slate-300', 'text-slate-600')}`}>Live Cloud Sync</h3>
+              <div className="flex gap-2 mb-3">
+                 <input type="text" value={spectatorInput} onChange={e => setSpectatorInput(e.target.value.toUpperCase())} placeholder="Enter Match ID to Watch" 
+                   className={`flex-1 ${th('bg-black/20 border-white/5 text-white', 'bg-slate-50 border-slate-300 text-slate-900')} border rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 transition-colors uppercase`} />
+                 <button onClick={joinAsSpectator} className="px-5 bg-slate-800 text-white rounded-xl font-bold hover:bg-slate-700 transition-all flex items-center gap-2">
+                   <Eye size={18} /> Watch
+                 </button>
+              </div>
+            </div>
+
           </div>
         </div>
       </div>
@@ -787,9 +920,14 @@ export default function App() {
              </div>
           </div>
 
-          <button onClick={startMatch} className="w-full max-w-md mx-auto py-4 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-white rounded-xl font-bold text-lg shadow-lg shadow-emerald-500/20 active:scale-95 transition-all flex justify-center items-center gap-2">
-             <PlayCircle size={20} /> Play Ball
-          </button>
+          <div className="flex flex-col sm:flex-row gap-4 max-w-2xl mx-auto w-full">
+            <button onClick={() => startMatch(false)} className={`flex-1 py-4 rounded-xl font-bold text-lg shadow-sm active:scale-95 transition-all border ${th('bg-white/[0.05] border-white/10 hover:bg-white/[0.08]', 'bg-white border-slate-200 hover:bg-slate-50')} flex justify-center items-center gap-2`}>
+               Play Locally Only
+            </button>
+            <button onClick={() => startMatch(true)} className="flex-1 py-4 bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-400 hover:to-rose-500 text-white rounded-xl font-bold text-lg shadow-lg shadow-red-500/20 active:scale-95 transition-all flex justify-center items-center gap-2">
+               <Radio size={20} /> Start & Broadcast Live
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -833,9 +971,9 @@ export default function App() {
               className="flex-1 py-4 bg-emerald-600 text-white rounded-xl font-bold hover:bg-emerald-500 transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 active:scale-95">
               <Table size={20} /> Download Scorecard (CSV)
             </button>
-            <button onClick={() => { setPhase('setup'); }} 
+            <button onClick={() => { setPhase('setup'); setMatchId(null); setIsSpectator(false); }} 
               className={`flex-1 py-4 rounded-xl font-bold transition-all border active:scale-95 ${th('bg-white/10 text-white hover:bg-white/20 border-white/10', 'bg-white text-slate-800 hover:bg-slate-100 border-slate-300 shadow-sm')}`}>
-              New Match
+              Exit
             </button>
           </div>
         </div>
@@ -867,10 +1005,12 @@ export default function App() {
         </div>
       )}
 
-      <div className="w-full max-w-2xl flex flex-col h-full gap-4 relative z-10 pb-[440px] sm:pb-96">
+      <div className={`w-full max-w-2xl flex flex-col h-full gap-4 relative z-10 ${isSpectator ? 'pb-10' : 'pb-[440px] sm:pb-96'}`}>
         
         {/* HEADER */}
-        <header className={`${th('bg-white/[0.03] border-white/10', 'bg-white border-slate-200 shadow-sm')} border rounded-2xl p-4 flex justify-between items-center transition-colors`}>
+        <header className={`${th('bg-white/[0.03] border-white/10', 'bg-white border-slate-200 shadow-sm')} border rounded-2xl p-4 flex justify-between items-center transition-colors relative`}>
+          {isSpectator && <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-red-600 text-white text-[10px] uppercase font-black tracking-widest px-3 py-1 rounded-full shadow-lg flex items-center gap-1 animate-pulse"><Radio size={10}/> LIVE</div>}
+          
           <div className="flex flex-col">
             <div className="flex items-center gap-2 mb-1">
               <span className="text-blue-500 text-xs font-bold uppercase tracking-wider">Innings {game.innings}</span>
@@ -977,12 +1117,14 @@ export default function App() {
                     <div className="flex items-center gap-2 overflow-hidden pr-2">
                       {isStriker && <span className="w-2 h-2 rounded-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.8)] shrink-0" />}
                       {!isStriker && <span className="w-2 h-2 rounded-full bg-transparent shrink-0" />}
-                      <span onClick={() => setEditModal({ isOpen: true, type: batterKey, value: batter.name })} className={`font-semibold text-sm sm:text-base cursor-pointer truncate group ${th('text-white hover:text-blue-400', 'text-slate-800 hover:text-blue-600')} transition-colors flex items-center gap-1`}>
-                        <span className="truncate max-w-[90px] sm:max-w-none">{batter.name}</span> <Edit3 size={12} className="opacity-0 group-hover:opacity-100 shrink-0" />
+                      <span onClick={() => !isSpectator && setEditModal({ isOpen: true, type: batterKey, value: batter.name })} className={`font-semibold text-sm sm:text-base truncate group ${th('text-white', 'text-slate-800')} ${!isSpectator && th('hover:text-blue-400 cursor-pointer', 'hover:text-blue-600 cursor-pointer')} transition-colors flex items-center gap-1`}>
+                        <span className="truncate max-w-[90px] sm:max-w-none">{batter.name}</span> {!isSpectator && <Edit3 size={12} className="opacity-0 group-hover:opacity-100 shrink-0" />}
                       </span>
-                      <button onClick={() => setRetireModal(batterKey)} className={`p-1 rounded-md transition-colors shrink-0 ${th('text-slate-500 hover:bg-white/10 hover:text-red-400', 'text-slate-400 hover:bg-slate-100 hover:text-red-500')}`} title="Retire">
-                        <LogOut size={12} />
-                      </button>
+                      {!isSpectator && (
+                        <button onClick={() => setRetireModal(batterKey)} className={`p-1 rounded-md transition-colors shrink-0 ${th('text-slate-500 hover:bg-white/10 hover:text-red-400', 'text-slate-400 hover:bg-slate-100 hover:text-red-500')}`} title="Retire">
+                          <LogOut size={12} />
+                        </button>
+                      )}
                     </div>
                     <div className="flex justify-end gap-2 sm:gap-3 text-sm sm:text-base items-center">
                       <span className={`font-bold w-5 sm:w-6 text-right ${th('text-white', 'text-slate-900')}`}>{batter.runs}</span>
@@ -1013,10 +1155,10 @@ export default function App() {
               </div>
             </div>
             <div className="flex justify-between items-center">
-              <div className="flex items-center gap-2 cursor-pointer group py-1 overflow-hidden pr-2" onClick={() => setEditModal({ isOpen: true, type: 'bowler', value: game.bowler.name })}>
+              <div className="flex items-center gap-2 group py-1 overflow-hidden pr-2" onClick={() => !isSpectator && setEditModal({ isOpen: true, type: 'bowler', value: game.bowler.name })}>
                 <span className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)] shrink-0" />
-                <span className={`font-semibold text-sm sm:text-base truncate ${th('text-white group-hover:text-red-400', 'text-slate-800 group-hover:text-red-600')} transition-colors flex items-center gap-1`}>
-                  <span className="truncate max-w-[120px] sm:max-w-none">{game.bowler.name}</span> <Edit3 size={12} className="opacity-0 group-hover:opacity-100 shrink-0" />
+                <span className={`font-semibold text-sm sm:text-base truncate ${th('text-white', 'text-slate-800')} ${!isSpectator && th('hover:text-red-400 cursor-pointer', 'hover:text-red-600 cursor-pointer')} transition-colors flex items-center gap-1`}>
+                  <span className="truncate max-w-[120px] sm:max-w-none">{game.bowler.name}</span> {!isSpectator && <Edit3 size={12} className="opacity-0 group-hover:opacity-100 shrink-0" />}
                 </span>
               </div>
               <div className="flex justify-end gap-2 sm:gap-3 text-sm sm:text-base items-center">
@@ -1047,84 +1189,85 @@ export default function App() {
         </div>
       </div>
 
-      {/* --- SCORING KEYPAD (FIXED BOTTOM) --- */}
-      <div className={`fixed bottom-0 left-0 w-full ${th('bg-[#0b0f19]/95 border-t border-white/10 shadow-[0_-10px_40px_rgba(0,0,0,0.5)]', 'bg-white/95 border-t border-slate-200 shadow-[0_-10px_40px_rgba(0,0,0,0.05)]')} backdrop-blur-xl p-3 sm:p-5 pb-6 sm:pb-8 z-40 transition-colors`}>
-        <div className="max-w-2xl mx-auto flex flex-col gap-3 sm:gap-4">
-          
-          {/* Extras & Wicket Toolbar */}
-          <div className="flex gap-2">
-            {['wd', 'nb', 'b', 'lb'].map((extra) => (
-              <button key={extra} onClick={() => setActiveExtra(activeExtra === extra ? null : extra)}
-                className={`flex-1 py-3 sm:py-2.5 rounded-lg text-[10px] sm:text-sm font-bold uppercase tracking-wider transition-all border active:scale-95 ${
-                  activeExtra === extra 
-                    ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-500/30' 
-                    : th('bg-white/5 text-slate-400 border-white/10 hover:bg-white/10', 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200')
+      {/* --- SCORING KEYPAD (ONLY IF NOT SPECTATOR) --- */}
+      {!isSpectator && (
+        <div className={`fixed bottom-0 left-0 w-full ${th('bg-[#0b0f19]/95 border-t border-white/10 shadow-[0_-10px_40px_rgba(0,0,0,0.5)]', 'bg-white/95 border-t border-slate-200 shadow-[0_-10px_40px_rgba(0,0,0,0.05)]')} backdrop-blur-xl p-3 sm:p-5 pb-6 sm:pb-8 z-40 transition-colors`}>
+          <div className="max-w-2xl mx-auto flex flex-col gap-3 sm:gap-4">
+            
+            {/* Extras & Wicket Toolbar */}
+            <div className="flex gap-2">
+              {['wd', 'nb', 'b', 'lb'].map((extra) => (
+                <button key={extra} onClick={() => setActiveExtra(activeExtra === extra ? null : extra)}
+                  className={`flex-1 py-3 sm:py-2.5 rounded-lg text-[10px] sm:text-sm font-bold uppercase tracking-wider transition-all border active:scale-95 ${
+                    activeExtra === extra 
+                      ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-500/30' 
+                      : th('bg-white/5 text-slate-400 border-white/10 hover:bg-white/10', 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200')
+                  }`}
+                >
+                  {extra}
+                </button>
+              ))}
+              <button onClick={() => setIsWicket(!isWicket)}
+                className={`flex-[1.5] py-3 sm:py-2.5 rounded-lg text-[11px] sm:text-sm font-bold uppercase tracking-wider transition-all border flex items-center justify-center gap-1 active:scale-95 ${
+                  isWicket 
+                    ? 'bg-red-600 text-white border-red-500 shadow-md shadow-red-500/30' 
+                    : th('bg-red-500/10 text-red-400 border-red-500/20 hover:bg-red-500/20', 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100')
                 }`}
               >
-                {extra}
+                <Activity size={14} /> WICKET
               </button>
-            ))}
-            <button onClick={() => setIsWicket(!isWicket)}
-              className={`flex-[1.5] py-3 sm:py-2.5 rounded-lg text-[11px] sm:text-sm font-bold uppercase tracking-wider transition-all border flex items-center justify-center gap-1 active:scale-95 ${
-                isWicket 
-                  ? 'bg-red-600 text-white border-red-500 shadow-md shadow-red-500/30' 
-                  : th('bg-red-500/10 text-red-400 border-red-500/20 hover:bg-red-500/20', 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100')
-              }`}
-            >
-              <Activity size={14} /> WICKET
-            </button>
-          </div>
-
-          <div className="flex gap-2 justify-between">
-            <button onClick={handleSwapStrike}
-              className={`px-4 sm:px-5 py-2.5 rounded-lg border text-xs sm:text-sm font-bold uppercase flex items-center gap-1.5 transition-all active:scale-95 ${
-                th('bg-blue-500/10 text-blue-400 border-blue-500/20 hover:bg-blue-500/20', 'bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100')
-              }`}
-            >
-              <ArrowRightLeft size={16} /> Swap Strike
-            </button>
-            <button onClick={handleUndo} disabled={history.length === 0}
-              className={`px-4 sm:px-5 py-2.5 rounded-lg border text-xs sm:text-sm font-bold uppercase flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
-                th('bg-orange-500/10 text-orange-400 border-orange-500/20 hover:bg-orange-500/20', 'bg-orange-50 text-orange-600 border-orange-200 hover:bg-orange-100')
-              }`}
-            >
-              <RotateCcw size={16} /> Undo
-            </button>
-          </div>
-
-          {/* Helper Text */}
-          {(activeExtra || isWicket) && (
-            <div className="text-center text-xs sm:text-sm text-indigo-500 font-semibold mt-1 animate-pulse flex items-center justify-center gap-1.5">
-              <Info size={14} /> 
-              Select runs scored {activeExtra && `off the ${activeExtra.toUpperCase()}`}
-              {isWicket && activeExtra && ' and '}
-              {isWicket && 'with the Wicket '}
-              (Click 0 if none)
             </div>
-          )}
 
-          {/* Runs Pad */}
-          <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 sm:gap-3">
-            {[0, 1, 2, 3, 4, 5, 6].map(run => (
-              <button key={run} onClick={() => handleScoreInput(run)}
-                className={`py-4 sm:py-5 rounded-xl text-xl sm:text-2xl font-bold transition-all active:scale-95 border ${
-                  run === 4 ? th('bg-blue-600/20 border-blue-500/30 text-blue-400', 'bg-blue-50 border-blue-200 text-blue-700 shadow-sm') :
-                  run === 6 ? th('bg-emerald-600/20 border-emerald-500/30 text-emerald-400', 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-sm') :
-                  th('bg-white/10 hover:bg-white/20 border-white/10 text-white', 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800 shadow-sm')
+            <div className="flex gap-2 justify-between">
+              <button onClick={handleSwapStrike}
+                className={`px-4 sm:px-5 py-2.5 rounded-lg border text-xs sm:text-sm font-bold uppercase flex items-center gap-1.5 transition-all active:scale-95 ${
+                  th('bg-blue-500/10 text-blue-400 border-blue-500/20 hover:bg-blue-500/20', 'bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100')
                 }`}
               >
-                {run}
+                <ArrowRightLeft size={16} /> Swap Strike
               </button>
-            ))}
-          </div>
+              <button onClick={handleUndo} disabled={history.length === 0}
+                className={`px-4 sm:px-5 py-2.5 rounded-lg border text-xs sm:text-sm font-bold uppercase flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
+                  th('bg-orange-500/10 text-orange-400 border-orange-500/20 hover:bg-orange-500/20', 'bg-orange-50 text-orange-600 border-orange-200 hover:bg-orange-100')
+                }`}
+              >
+                <RotateCcw size={16} /> Undo
+              </button>
+            </div>
 
+            {/* Helper Text */}
+            {(activeExtra || isWicket) && (
+              <div className="text-center text-xs sm:text-sm text-indigo-500 font-semibold mt-1 animate-pulse flex items-center justify-center gap-1.5">
+                <Info size={14} /> 
+                Select runs scored {activeExtra && `off the ${activeExtra.toUpperCase()}`}
+                {isWicket && activeExtra && ' and '}
+                {isWicket && 'with the Wicket '}
+                (Click 0 if none)
+              </div>
+            )}
+
+            {/* Runs Pad */}
+            <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 sm:gap-3">
+              {[0, 1, 2, 3, 4, 5, 6].map(run => (
+                <button key={run} onClick={() => handleScoreInput(run)}
+                  className={`py-4 sm:py-5 rounded-xl text-xl sm:text-2xl font-bold transition-all active:scale-95 border ${
+                    run === 4 ? th('bg-blue-600/20 border-blue-500/30 text-blue-400', 'bg-blue-50 border-blue-200 text-blue-700 shadow-sm') :
+                    run === 6 ? th('bg-emerald-600/20 border-emerald-500/30 text-emerald-400', 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-sm') :
+                    th('bg-white/10 hover:bg-white/20 border-white/10 text-white', 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800 shadow-sm')
+                  }`}
+                >
+                  {run}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* --- MODALS --- */}
 
       {/* Wicket Details Modal */}
-      {pendingWicket && (
+      {pendingWicket && !isSpectator && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className={`${th('bg-[#1a1f2e] border-white/10', 'bg-white border-slate-200')} border p-6 rounded-3xl w-full max-w-sm shadow-2xl`}>
             <h3 className={`text-xl font-black mb-4 ${th('text-white', 'text-slate-900')}`}>Dismissal Details</h3>
@@ -1160,7 +1303,7 @@ export default function App() {
       )}
 
       {/* Retire Modal */}
-      {retireModal && (
+      {retireModal && !isSpectator && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className={`${th('bg-[#1a1f2e] border-white/10', 'bg-white border-slate-200')} border p-6 rounded-3xl w-full max-w-sm shadow-2xl text-center`}>
             <h3 className={`text-xl font-black mb-2 ${th('text-white', 'text-slate-900')}`}>Retire Batter</h3>
@@ -1336,12 +1479,11 @@ export default function App() {
       )}
 
       {/* Edit Name Modal */}
-      {editModal.isOpen && (
+      {editModal.isOpen && !isSpectator && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className={`${th('bg-[#1a1f2e] border-white/10', 'bg-white border-slate-200')} border p-6 rounded-3xl w-full max-w-sm shadow-2xl`}>
             <h3 className={`text-lg font-bold mb-4 capitalize ${th('text-white', 'text-slate-900')}`}>Edit {editModal.type.replace(/([A-Z])/g, ' $1').trim()}</h3>
             
-            {/* Quick Select Roster Chips based on Squad */}
             {(() => {
               const currentTeam = editModal.type === 'bowler' ? game.bowlingSquad : game.battingSquad;
               if (currentTeam.length > 0) {
@@ -1385,15 +1527,21 @@ export default function App() {
                   <Check size={32} />
                 </div>
                 <h2 className={`text-2xl font-bold mb-2 ${th('text-white', 'text-slate-900')}`}>Over Complete!</h2>
-                <p className={`mb-6 ${th('text-slate-400', 'text-slate-500')}`}>Score is {game.score}/{game.wickets}. Please assign the next bowler.</p>
+                <p className={`mb-6 ${th('text-slate-400', 'text-slate-500')}`}>Score is {game.score}/{game.wickets}.</p>
                 
-                <input type="text" placeholder="Enter New Bowler Name" id="newBowlerInput"
-                  className={`w-full ${th('bg-black/30 border-white/10 text-white', 'bg-slate-50 border-slate-300 text-slate-900')} border rounded-xl px-4 py-4 text-center text-lg mb-6 focus:outline-none focus:border-blue-500`} />
-                
-                <button onClick={() => startNextOver(document.getElementById('newBowlerInput').value)} 
-                  className="w-full py-4 bg-blue-600 text-white rounded-xl font-bold text-lg shadow-lg shadow-blue-500/20 hover:bg-blue-500 active:scale-95 transition-all">
-                  Start Next Over
-                </button>
+                {isSpectator ? (
+                   <p className="text-blue-500 font-bold animate-pulse">Waiting for scorer to start next over...</p>
+                ) : (
+                  <>
+                    <input type="text" placeholder="Enter New Bowler Name" id="newBowlerInput"
+                      className={`w-full ${th('bg-black/30 border-white/10 text-white', 'bg-slate-50 border-slate-300 text-slate-900')} border rounded-xl px-4 py-4 text-center text-lg mb-6 focus:outline-none focus:border-blue-500`} />
+                    
+                    <button onClick={() => startNextOver(document.getElementById('newBowlerInput').value)} 
+                      className="w-full py-4 bg-blue-600 text-white rounded-xl font-bold text-lg shadow-lg shadow-blue-500/20 hover:bg-blue-500 active:scale-95 transition-all">
+                      Start Next Over
+                    </button>
+                  </>
+                )}
               </>
             )}
 
@@ -1408,10 +1556,15 @@ export default function App() {
                   <p className={`text-5xl font-black ${th('text-white', 'text-slate-900')}`}>{game.score}<span className="text-2xl text-slate-400">/{game.wickets}</span></p>
                   <p className="text-indigo-500 font-bold mt-2 text-lg">Target: {game.score + 1}</p>
                 </div>
-                <button onClick={startSecondInnings} 
-                  className="w-full py-4 bg-indigo-600 text-white rounded-xl font-bold text-lg shadow-lg shadow-indigo-500/20 hover:bg-indigo-500 active:scale-95 transition-all">
-                  Start 2nd Innings
-                </button>
+                
+                {isSpectator ? (
+                  <p className="text-indigo-500 font-bold animate-pulse">Waiting for scorer to start 2nd Innings...</p>
+                ) : (
+                  <button onClick={startSecondInnings} 
+                    className="w-full py-4 bg-indigo-600 text-white rounded-xl font-bold text-lg shadow-lg shadow-indigo-500/20 hover:bg-indigo-500 active:scale-95 transition-all">
+                    Start 2nd Innings
+                  </button>
+                )}
               </>
             )}
 
