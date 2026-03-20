@@ -3,7 +3,7 @@ import {
   Trophy, Activity, Target, Clock, RotateCcw,
   Zap, PlayCircle, Info, BarChart2, Edit3, Check, ChevronRight, AlertCircle,
   Sun, Moon, Download, Printer, BookmarkPlus, X, History, ArrowLeft, Trash2, ArrowRightLeft,
-  LogOut, List, FileText
+  LogOut, List, FileText, Table
 } from 'lucide-react';
 
 // --- INITIAL STATES ---
@@ -154,26 +154,19 @@ export default function App() {
            `${finalGame.bowlingTeam} won the match!`;
   };
 
-  // --- DIRECT FILE DOWNLOAD LOGIC ---
-  const downloadScorecardTXT = () => {
+  // --- DIRECT FILE DOWNLOAD LOGIC (CSV) ---
+  const downloadScorecardCSV = () => {
     if (!firstInningsData || !game) return;
 
-    let content = `=========================================\n`;
-    content += `          MATCH SCORECARD\n`;
-    content += `=========================================\n`;
+    let content = `MATCH SCORECARD\n`;
     content += `${firstInningsData.battingTeam} vs ${game.battingTeam}\n`;
     content += `Result: ${getMatchResultText(game)}\n\n`;
 
-    const buildInningsText = (data, innNum) => {
+    const buildInningsCSV = (data, innNum) => {
       if (!data) return '';
-      let txt = `=========================================\n`;
-      txt += `INNINGS ${innNum}: ${data.battingTeam} - ${data.score}/${data.wickets} (${formatOvers(data.balls)} Overs)\n`;
-      txt += `=========================================\n\n`;
+      let txt = `INNINGS ${innNum},${data.battingTeam},Score: ${data.score}/${data.wickets},Overs: ${formatOvers(data.balls)}\n\n`;
       
-      txt += `BATTERS\n`;
-      txt += `-------------------------------------------------\n`;
-      txt += `Name\t\t\t\tR\tB\t4s\t6s\tSR\n`;
-      txt += `-------------------------------------------------\n`;
+      txt += `BATTERS,R,B,4s,6s,SR\n`;
       
       const allBatters = [...data.outBatters];
       if (data.striker.balls > 0 || data.striker.runs > 0 || data.striker.dismissal) allBatters.push(data.striker);
@@ -181,34 +174,27 @@ export default function App() {
 
       allBatters.forEach(b => {
         let status = b.dismissal || 'not out';
-        // Pad the name + status to align columns nicely in text file
-        let nameStatus = `${b.name} (${status})`;
-        nameStatus = nameStatus.padEnd(25, ' '); 
-        txt += `${nameStatus}\t${b.runs}\t${b.balls}\t${b.fours}\t${b.sixes}\t${getStrikeRate(b.runs, b.balls)}\n`;
+        txt += `"${b.name} (${status})",${b.runs},${b.balls},${b.fours},${b.sixes},${getStrikeRate(b.runs, b.balls)}\n`;
       });
 
-      txt += `\nBOWLERS\n`;
-      txt += `-------------------------------------------------\n`;
-      txt += `Name\t\t\t\tO\tR\tW\tECO\n`;
-      txt += `-------------------------------------------------\n`;
+      txt += `\nBOWLERS,O,R,W,ECO\n`;
       data.bowlers.forEach(b => {
         const eco = b.balls > 0 ? ((b.runs / b.balls) * 6).toFixed(1) : '0.0';
-        let bName = b.name.padEnd(25, ' ');
-        txt += `${bName}\t${b.overs.toFixed(1)}\t${b.runs}\t${b.wickets}\t${eco}\n`;
+        txt += `"${b.name}",${b.overs.toFixed(1)},${b.runs},${b.wickets},${eco}\n`;
       });
       txt += `\n`;
       return txt;
     };
 
-    content += buildInningsText(firstInningsData, 1);
-    content += buildInningsText(game, 2);
+    content += buildInningsCSV(firstInningsData, 1);
+    content += buildInningsCSV(game, 2);
 
-    // Create a Blob from the text and trigger a direct download
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    // Create a Blob from the text and trigger a direct CSV download
+    const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${firstInningsData.battingTeam}_vs_${game.battingTeam}_Scorecard.txt`;
+    a.download = `${firstInningsData.battingTeam}_vs_${game.battingTeam}_Scorecard.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -687,9 +673,9 @@ export default function App() {
           </div>
 
           <div className="flex flex-col sm:flex-row gap-4">
-            <button onClick={downloadScorecardTXT} 
-              className="flex-1 py-4 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-500 transition-all flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20 active:scale-95">
-              <FileText size={20} /> Download Scorecard (TXT)
+            <button onClick={downloadScorecardCSV} 
+              className="flex-1 py-4 bg-emerald-600 text-white rounded-xl font-bold hover:bg-emerald-500 transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 active:scale-95">
+              <Table size={20} /> Download Scorecard (CSV)
             </button>
             <button onClick={() => { setPhase('setup'); }} 
               className={`flex-1 py-4 rounded-xl font-bold transition-all border active:scale-95 ${th('bg-white/10 text-white hover:bg-white/20 border-white/10', 'bg-white text-slate-800 hover:bg-slate-100 border-slate-300 shadow-sm')}`}>
