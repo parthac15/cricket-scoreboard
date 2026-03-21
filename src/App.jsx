@@ -3,7 +3,7 @@ import {
   Trophy, Activity, Target, Clock, RotateCcw,
   Zap, PlayCircle, Info, BarChart2, Edit3, Check, ChevronRight, AlertCircle,
   Sun, Moon, Download, Printer, BookmarkPlus, X, History, ArrowLeft, Trash2, ArrowRightLeft,
-  LogOut, List, FileText, Table, Share2, Users, Award, DownloadCloud
+  LogOut, List, FileText, Table, Share2, Users, Award, DownloadCloud, TrendingUp
 } from 'lucide-react';
 
 // --- INITIAL STATES ---
@@ -15,6 +15,32 @@ const INITIAL_SETUP = {
   electedTo: 'bat',
   homeSquad: Array.from({length: 11}, (_, i) => `Player ${i+1}`),
   awaySquad: Array.from({length: 11}, (_, i) => `Player ${i+1}`)
+};
+
+// --- RUN RATE CHART COMPONENT (EXTRACTED OUTSIDE) ---
+const RunRateChart = ({ history, totalOvers, isDark }) => {
+  if (!history || history.length === 0) return null;
+  const maxRate = Math.max(12, ...history.map(h => Math.max(h.crr, h.rrr)));
+  const th = (darkClasses, lightClasses) => isDark ? darkClasses : lightClasses;
+  
+  const ptsCRR = history.map(h => `${(h.over / totalOvers) * 100},${50 - (h.crr / maxRate) * 50}`).join(' ');
+  const ptsRRR = history.map(h => `${(h.over / totalOvers) * 100},${50 - (h.rrr / maxRate) * 50}`).join(' ');
+
+  return (
+    <div className={`mt-4 pt-4 border-t ${th('border-white/10', 'border-slate-200')}`}>
+      <div className="flex justify-between items-center text-[10px] uppercase font-bold tracking-widest mb-3">
+        <span className="text-blue-500">Current RR</span>
+        <span className="text-slate-400">Run Rate Trends</span>
+        <span className="text-red-500">Required RR</span>
+      </div>
+      <svg viewBox="0 0 100 50" className="w-full h-16 sm:h-24 overflow-visible" preserveAspectRatio="none">
+          <line x1="0" y1="25" x2="100" y2="25" stroke="currentColor" className="opacity-10" strokeDasharray="2" strokeWidth="0.5" />
+          <line x1="0" y1="50" x2="100" y2="50" stroke="currentColor" className="opacity-20" strokeWidth="0.5" />
+          <polyline fill="none" stroke="#3b82f6" strokeWidth="1.5" points={`0,50 ${ptsCRR}`} strokeLinecap="round" strokeLinejoin="round" />
+          <polyline fill="none" stroke="#ef4444" strokeWidth="1.5" strokeDasharray="1.5" points={`0,${50 - (history[0]?.rrr / maxRate)*50 || 50} ${ptsRRR}`} strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </div>
+  );
 };
 
 const getInitialGameState = (setup, innings = 1, target = null) => {
@@ -54,25 +80,52 @@ export default function App() {
   const [isDark, setIsDark] = useState(false); 
   const th = (darkClasses, lightClasses) => isDark ? darkClasses : lightClasses;
 
-  const [phase, setPhase] = useState('setup'); // setup, squads, playing, over_break, innings_break, match_over, history
-  const [setup, setSetup] = useState(INITIAL_SETUP);
+  const [phase, setPhase] = useState('setup'); // setup, squads, playing, over_break, innings_break, match_over, history, stats
+  const [setup, setSetup] = useState(() => INITIAL_SETUP);
   const [game, setGame] = useState(null);
-  const [firstInningsData, setFirstInningsData] = useState(null); 
+  const [firstInningsData, setFirstInningsData] = useState(null);
   const [history, setHistory] = useState([]);
   
   // Modals & Notifications
-  const [activeExtra, setActiveExtra] = useState(null); 
+  const [activeExtra, setActiveExtra] = useState(null);
   const [isWicket, setIsWicket] = useState(false);
   const [pendingWicket, setPendingWicket] = useState(null);
   const [editModal, setEditModal] = useState({ isOpen: false, type: '', value: '' });
-  const [retireModal, setRetireModal] = useState(null); 
-  const [showScorecard, setShowScorecard] = useState(false); 
-  const [scorecardTab, setScorecardTab] = useState(1); 
+  const [retireModal, setRetireModal] = useState(null);
+  const [showScorecard, setShowScorecard] = useState(false);
+  const [scorecardTab, setScorecardTab] = useState(1);
+  const [statsTab, setStatsTab] = useState('batting'); // 'batting' or 'bowling'
   const [milestone, setMilestone] = useState(null);
   const [toast, setToast] = useState('');
   
   // PWA Install Prompt State
   const [deferredPrompt, setDeferredPrompt] = useState(null);
+
+  // Local Databases
+  const [teamsDb, setTeamsDb] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('cricketTeamsDb')) || {}; } 
+    catch { return {}; }
+  });
+
+  const [matchHistory, setMatchHistory] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('cricketHistory')) || []; } 
+    catch { return []; }
+  });
+
+  const [playerStatsDb, setPlayerStatsDb] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('cricketPlayerStatsDb')) || {}; } 
+    catch { return {}; }
+  });
+
+  // Initialize hasLiveMatch from localStorage
+  const [hasLiveMatch, setHasLiveMatch] = useState(() => {
+    try {
+      const liveMatchStr = localStorage.getItem('cricketLiveMatch');
+      return !!liveMatchStr;
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -91,15 +144,15 @@ export default function App() {
   }, [toast]);
 
   // --- PERSISTENCE LOGIC (AUTO-SAVE) ---
-  const [hasLiveMatch, setHasLiveMatch] = useState(false);
-
   useEffect(() => {
-    const liveMatchStr = localStorage.getItem('cricketLiveMatch');
-    if (liveMatchStr) setHasLiveMatch(true);
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    });
   }, []);
 
   useEffect(() => {
-    if (phase !== 'setup' && phase !== 'history' && phase !== 'squads') {
+    if (phase !== 'setup' && phase !== 'history' && phase !== 'squads' && phase !== 'stats') {
       localStorage.setItem('cricketLiveMatch', JSON.stringify({ phase, game, firstInningsData, setup, history }));
     }
   }, [phase, game, firstInningsData, setup, history]);
@@ -126,27 +179,20 @@ export default function App() {
     }
   };
 
-  const [teamsDb, setTeamsDb] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('cricketTeamsDb')) || {}; } 
-    catch { return {}; }
-  });
-
-  const [matchHistory, setMatchHistory] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('cricketHistory')) || []; } 
-    catch { return []; }
-  });
-
-  useEffect(() => {
-    if (setup.tossWinner !== setup.homeTeam && setup.tossWinner !== setup.awayTeam) {
-      setSetup(prev => ({...prev, tossWinner: prev.homeTeam}));
-    }
-  }, [setup.homeTeam, setup.awayTeam, setup.tossWinner]);
-
   // --- ACTIONS ---
-  const saveTeam = (teamName) => {
+  const selectSavedTeam = (teamKey, teamName) => {
+    // teamKey is 'homeTeam' or 'awayTeam'
+    const squad = teamsDb[teamName] && teamsDb[teamName].length > 0 
+      ? teamsDb[teamName] 
+      : Array.from({length: 11}, (_, i) => `Player ${i+1}`);
+    const squadKey = teamKey === 'homeTeam' ? 'homeSquad' : 'awaySquad';
+    setSetup({ ...setup, [teamKey]: teamName, [squadKey]: [...squad] });
+  };
+
+  const saveTeam = (teamName, squad) => {
     const trimmed = teamName.trim();
-    if (trimmed && !teamsDb[trimmed]) {
-      const updated = { ...teamsDb, [trimmed]: [] };
+    if (trimmed) {
+      const updated = { ...teamsDb, [trimmed]: squad || [] };
       setTeamsDb(updated);
       localStorage.setItem('cricketTeamsDb', JSON.stringify(updated));
     }
@@ -166,9 +212,20 @@ export default function App() {
     }
   };
 
+  const clearPlayerStats = () => {
+    if (window.confirm("Are you sure you want to completely erase ALL lifetime player statistics? This cannot be undone.")) {
+      setPlayerStatsDb({});
+      localStorage.removeItem('cricketPlayerStatsDb');
+    }
+  };
+
   const goToSquads = () => setPhase('squads');
 
   const startMatch = () => {
+    // Auto-save the squads mapping to the team names in local database
+    saveTeam(setup.homeTeam, setup.homeSquad);
+    saveTeam(setup.awayTeam, setup.awaySquad);
+
     setGame(getInitialGameState(setup, 1));
     setHistory([]);
     setFirstInningsData(null);
@@ -177,6 +234,8 @@ export default function App() {
 
   const formatOvers = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
   const getStrikeRate = (runs, balls) => balls > 0 ? ((runs / balls) * 100).toFixed(1) : '0.0';
+  const getAvg = (r, i, no) => (i - no) > 0 ? (r / (i - no)).toFixed(2) : '-';
+  const getBowlAvg = (r, w) => w > 0 ? (r / w).toFixed(2) : '-';
   const calcCRR = (score, balls) => balls > 0 ? (score / balls) * 6 : 0;
   const calcRRR = (score, balls, target, totalOvers) => {
     if (!target) return 0;
@@ -185,6 +244,9 @@ export default function App() {
     if (ballsLeft <= 0) return 0;
     return Math.max(0, (runsNeeded / ballsLeft) * 6);
   };
+  
+  const getCRR = () => game ? calcCRR(game.score, game.balls).toFixed(2) : '0.00';
+  const getRRR = () => game && game.target ? calcRRR(game.score, game.balls, game.target, setup.overs).toFixed(2) : '0.00';
 
   const getMatchResultText = (finalGame) => {
     if (!finalGame || !finalGame.target) return "";
@@ -200,7 +262,7 @@ export default function App() {
     const text = `🏏 LIVE: ${game.battingTeam} ${game.score}/${game.wickets} (${formatOvers(game.balls)} ov)\n🏏 ${game.striker.name}: ${game.striker.runs}*\n🏏 ${game.nonStriker.name}: ${game.nonStriker.runs}*\n${game.target ? `Target: ${game.target}` : '1st Innings'}`;
     
     if (navigator.share) {
-      try { await navigator.share({ title: 'Cricket Score', text }); } catch (e) {}
+      try { await navigator.share({ title: 'Cricket Score', text }); } catch { /* Share api not supported or user cancelled */ }
     } else {
       navigator.clipboard.writeText(text);
       setToast("Score copied to clipboard!");
@@ -215,32 +277,45 @@ export default function App() {
     content += `${firstInningsData.battingTeam} vs ${game.battingTeam}\n`;
     content += `Result: ${getMatchResultText(game)}\n\n`;
 
-    const buildInningsCSV = (data, innNum) => {
-      if (!data) return '';
-      let txt = `INNINGS ${innNum},${data.battingTeam},Score: ${data.score}/${data.wickets},Overs: ${formatOvers(data.balls)}\n\n`;
-      
+    // Process first innings
+    if (firstInningsData) {
+      let txt = `INNINGS 1,${firstInningsData.battingTeam},Score: ${firstInningsData.score}/${firstInningsData.wickets},Overs: ${formatOvers(firstInningsData.balls)}\n\n`;
       txt += `BATTERS,R,B,4s,6s,SR\n`;
-      
-      const allBatters = [...data.outBatters];
-      if (data.striker.balls > 0 || data.striker.runs > 0 || data.striker.dismissal) allBatters.push(data.striker);
-      if (data.nonStriker.balls > 0 || data.nonStriker.runs > 0 || data.nonStriker.dismissal) allBatters.push(data.nonStriker);
-
-      allBatters.forEach(b => {
+      const allBatters1 = [...firstInningsData.outBatters];
+      if (firstInningsData.striker.balls > 0 || firstInningsData.striker.runs > 0 || firstInningsData.striker.dismissal) allBatters1.push(firstInningsData.striker);
+      if (firstInningsData.nonStriker.balls > 0 || firstInningsData.nonStriker.runs > 0 || firstInningsData.nonStriker.dismissal) allBatters1.push(firstInningsData.nonStriker);
+      allBatters1.forEach(b => {
         let status = b.dismissal || 'not out';
         txt += `"${b.name} (${status})",${b.runs},${b.balls},${b.fours},${b.sixes},${getStrikeRate(b.runs, b.balls)}\n`;
       });
-
       txt += `\nBOWLERS,O,R,W,ECO\n`;
-      data.bowlers.forEach(b => {
+      firstInningsData.bowlers.forEach(b => {
         const eco = b.balls > 0 ? ((b.runs / b.balls) * 6).toFixed(1) : '0.0';
         txt += `"${b.name}",${b.overs.toFixed(1)},${b.runs},${b.wickets},${eco}\n`;
       });
       txt += `\n`;
-      return txt;
-    };
+      content += txt;
+    }
 
-    content += buildInningsCSV(firstInningsData, 1);
-    content += buildInningsCSV(game, 2);
+    // Process second innings
+    if (game) {
+      let txt = `INNINGS 2,${game.battingTeam},Score: ${game.score}/${game.wickets},Overs: ${formatOvers(game.balls)}\n\n`;
+      txt += `BATTERS,R,B,4s,6s,SR\n`;
+      const allBatters2 = [...game.outBatters];
+      if (game.striker.balls > 0 || game.striker.runs > 0 || game.striker.dismissal) allBatters2.push(game.striker);
+      if (game.nonStriker.balls > 0 || game.nonStriker.runs > 0 || game.nonStriker.dismissal) allBatters2.push(game.nonStriker);
+      allBatters2.forEach(b => {
+        let status = b.dismissal || 'not out';
+        txt += `"${b.name} (${status})",${b.runs},${b.balls},${b.fours},${b.sixes},${getStrikeRate(b.runs, b.balls)}\n`;
+      });
+      txt += `\nBOWLERS,O,R,W,ECO\n`;
+      game.bowlers.forEach(b => {
+        const eco = b.balls > 0 ? ((b.runs / b.balls) * 6).toFixed(1) : '0.0';
+        txt += `"${b.name}",${b.overs.toFixed(1)},${b.runs},${b.wickets},${eco}\n`;
+      });
+      txt += `\n`;
+      content += txt;
+    }
 
     const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -422,9 +497,22 @@ export default function App() {
   };
 
   const finishMatch = (finalGame) => {
+    // 1. Save Match History
     const winText = getMatchResultText(finalGame);
+    
+    // Generate unique match ID - use crypto API if available, otherwise generate from components
+    let matchId;
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+      matchId = crypto.randomUUID();
+    } else {
+      // Fallback: use timestamp + array of random digits
+      const random = new Uint8Array(4);
+      if (crypto.getRandomValues) crypto.getRandomValues(random);
+      matchId = 'match_' + Array.from(random).join('');
+    }
+    
     const matchRecord = {
-      id: crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 10),
+      id: matchId,
       date: new Date().toLocaleString(),
       team1: firstInningsData.battingTeam,
       team1Score: `${firstInningsData.score}/${firstInningsData.wickets}`,
@@ -437,6 +525,63 @@ export default function App() {
     const newHistory = [matchRecord, ...matchHistory];
     setMatchHistory(newHistory);
     localStorage.setItem('cricketHistory', JSON.stringify(newHistory));
+
+    // 2. Process and Save Career Player Stats (Locally)
+    let newStatsDb = { ...playerStatsDb };
+    const processedPlayers = new Set(); // Prevent double counting 'matches' if they bat and bowl
+
+    const processInnings = (data) => {
+      if (!data) return;
+
+      // Extract Batters
+      const allBatters = [...data.outBatters];
+      if (data.striker.balls > 0 || data.striker.runs > 0 || data.striker.dismissal) allBatters.push(data.striker);
+      if (data.nonStriker.balls > 0 || data.nonStriker.runs > 0 || data.nonStriker.dismissal) allBatters.push(data.nonStriker);
+
+      allBatters.forEach(b => {
+         // Create profile if missing
+         if (!newStatsDb[b.name]) {
+           newStatsDb[b.name] = { matches: 0, batting: { innings: 0, runs: 0, balls: 0, fours: 0, sixes: 0, notOuts: 0, fifties: 0, hundreds: 0, highest: 0 }, bowling: { innings: 0, balls: 0, runs: 0, wickets: 0 } };
+         }
+         // Track match count
+         if (!processedPlayers.has(b.name)) { newStatsDb[b.name].matches += 1; processedPlayers.add(b.name); }
+         
+         const p = newStatsDb[b.name].batting;
+         p.innings += 1;
+         p.runs += b.runs;
+         p.balls += b.balls;
+         p.fours += b.fours;
+         p.sixes += b.sixes;
+         if (!b.dismissal) p.notOuts += 1;
+         if (b.runs >= 100) p.hundreds += 1;
+         else if (b.runs >= 50) p.fifties += 1;
+         if (b.runs > p.highest) p.highest = b.runs;
+      });
+
+      // Extract Bowlers
+      data.bowlers.forEach(b => {
+         // Create profile if missing
+         if (!newStatsDb[b.name]) {
+           newStatsDb[b.name] = { matches: 0, batting: { innings: 0, runs: 0, balls: 0, fours: 0, sixes: 0, notOuts: 0, fifties: 0, hundreds: 0, highest: 0 }, bowling: { innings: 0, balls: 0, runs: 0, wickets: 0 } };
+         }
+         // Track match count
+         if (!processedPlayers.has(b.name)) { newStatsDb[b.name].matches += 1; processedPlayers.add(b.name); }
+         
+         const p = newStatsDb[b.name].bowling;
+         p.innings += 1;
+         p.balls += b.balls;
+         p.runs += b.runs;
+         p.wickets += b.wickets;
+      });
+    };
+
+    processInnings(firstInningsData);
+    processInnings(finalGame);
+
+    setPlayerStatsDb(newStatsDb);
+    localStorage.setItem('cricketPlayerStatsDb', JSON.stringify(newStatsDb));
+
+    // Clear live cache
     localStorage.removeItem('cricketLiveMatch'); 
     setHasLiveMatch(false);
     setPhase('match_over');
@@ -516,67 +661,124 @@ export default function App() {
   const saveEdit = () => {
     let g = { ...game };
     const newName = editModal.value.trim();
-    let currentTeam = '';
 
-    if (editModal.type === 'striker') { g.striker.name = newName || g.striker.name; currentTeam = g.battingTeam; }
-    if (editModal.type === 'nonStriker') { g.nonStriker.name = newName || g.nonStriker.name; currentTeam = g.battingTeam; }
+    if (editModal.type === 'striker') { g.striker.name = newName || g.striker.name; }
+    if (editModal.type === 'nonStriker') { g.nonStriker.name = newName || g.nonStriker.name; }
     if (editModal.type === 'bowler') { 
       const oldName = g.bowler.name;
       g.bowler.name = newName || g.bowler.name; 
-      currentTeam = g.bowlingTeam; 
       
       const bIdx = g.bowlers.findIndex(b => b.name === oldName);
       if (bIdx !== -1) g.bowlers[bIdx].name = g.bowler.name;
     }
     setGame(g);
 
-    if (newName && !newName.startsWith('Batter ') && !newName.startsWith('Bowler ')) {
-      const currentRoster = teamsDb[currentTeam] || [];
-      if (!currentRoster.includes(newName)) {
-        const updatedTeamsDb = { ...teamsDb, [currentTeam]: [...currentRoster, newName] };
-        setTeamsDb(updatedTeamsDb);
-        localStorage.setItem('cricketTeamsDb', JSON.stringify(updatedTeamsDb));
-      }
-    }
+    // Optional: Could update teamsDb here too if user types custom name during match
     setEditModal({ isOpen: false, type: '', value: '' });
   };
 
-  // --- GETTERS ---
-  const getCRR = () => game.balls > 0 ? ((game.score / game.balls) * 6).toFixed(2) : '0.00';
-  const getRRR = () => {
-    if (game.innings === 1 || !game.target) return '0.00';
-    const runsNeeded = game.target - game.score;
-    const ballsLeft = (setup.overs * 6) - game.balls;
-    if (ballsLeft <= 0) return '0.00';
-    return ((runsNeeded / ballsLeft) * 6).toFixed(2);
-  };
+  // --- UI SCREENS ---
 
-  // --- SUB COMPONENTS ---
-  const RunRateChart = ({ history, totalOvers }) => {
-    if (!history || history.length === 0) return null;
-    const maxRate = Math.max(12, ...history.map(h => Math.max(h.crr, h.rrr)));
+  if (phase === 'stats') {
+    const players = Object.entries(playerStatsDb).map(([name, data]) => ({ name, ...data }));
     
-    const ptsCRR = history.map(h => `${(h.over / totalOvers) * 100},${50 - (h.crr / maxRate) * 50}`).join(' ');
-    const ptsRRR = history.map(h => `${(h.over / totalOvers) * 100},${50 - (h.rrr / maxRate) * 50}`).join(' ');
-
     return (
-      <div className={`mt-4 pt-4 border-t ${th('border-white/10', 'border-slate-200')}`}>
-        <div className="flex justify-between items-center text-[10px] uppercase font-bold tracking-widest mb-3">
-          <span className="text-blue-500">Current RR</span>
-          <span className="text-slate-400">Run Rate Trends</span>
-          <span className="text-red-500">Required RR</span>
+      <div className={`min-h-screen ${th('bg-[#0b0f19] text-slate-200', 'bg-slate-50 text-slate-800')} p-4 sm:p-6 transition-colors`}>
+        <div className="max-w-4xl mx-auto">
+          <div className="flex items-center justify-between mb-6">
+            <button onClick={() => setPhase('setup')} className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-all ${th('bg-white/10 hover:bg-white/20 text-white', 'bg-white hover:bg-slate-100 text-slate-800 shadow-sm')}`}>
+              <ArrowLeft size={18} /> Back
+            </button>
+            <div className="text-right">
+              <h1 className={`text-2xl font-black ${th('text-white', 'text-slate-900')}`}>Career Stats</h1>
+              <p className={`text-sm ${th('text-slate-400', 'text-slate-500')}`}>Lifetime Player Records</p>
+            </div>
+            <button onClick={clearPlayerStats} disabled={players.length === 0} className={`p-2.5 rounded-xl transition-all disabled:opacity-30 ${th('bg-red-500/10 text-red-400 hover:bg-red-500/20', 'bg-red-50 text-red-600 hover:bg-red-100')}`}>
+              <Trash2 size={20} />
+            </button>
+          </div>
+
+          <div className={`flex gap-1 mb-6 p-1 rounded-xl w-full max-w-md mx-auto ${th('bg-black/40', 'bg-slate-200/50')}`}>
+            <button onClick={() => setStatsTab('batting')} className={`flex-1 py-3 text-sm font-bold rounded-lg transition-all ${statsTab === 'batting' ? th('bg-blue-600 text-white shadow-sm', 'bg-white text-blue-600 shadow-sm') : th('text-slate-400 hover:text-slate-300', 'text-slate-500 hover:text-slate-700')}`}>
+              Batting
+            </button>
+            <button onClick={() => setStatsTab('bowling')} className={`flex-1 py-3 text-sm font-bold rounded-lg transition-all ${statsTab === 'bowling' ? th('bg-indigo-600 text-white shadow-sm', 'bg-white text-indigo-600 shadow-sm') : th('text-slate-400 hover:text-slate-300', 'text-slate-500 hover:text-slate-700')}`}>
+              Bowling
+            </button>
+          </div>
+
+          {players.length === 0 ? (
+            <div className={`text-center py-20 rounded-3xl border ${th('bg-white/[0.03] border-white/10 text-slate-400', 'bg-white border-slate-200 text-slate-500 shadow-sm')}`}>
+              <TrendingUp size={48} className="mx-auto mb-4 opacity-50" />
+              <p>No player stats recorded yet.<br/>Finish a match to generate records.</p>
+            </div>
+          ) : (
+            <div className={`${th('bg-white/[0.03] border-white/10', 'bg-white border-slate-200 shadow-sm')} border rounded-3xl overflow-hidden`}>
+              <div className="overflow-x-auto" style={{ scrollbarWidth: 'thin' }}>
+                <table className="w-full text-left border-collapse whitespace-nowrap">
+                  <thead>
+                    <tr className={`text-[10px] sm:text-xs font-bold uppercase tracking-wider ${th('bg-black/40 text-slate-400', 'bg-slate-50 text-slate-500')} border-b ${th('border-white/10', 'border-slate-200')}`}>
+                      <th className="p-4 pl-6">Player</th>
+                      <th className="p-4 text-center">M</th>
+                      {statsTab === 'batting' ? (
+                        <>
+                          <th className="p-4 text-center">Inn</th>
+                          <th className="p-4 text-center">Runs</th>
+                          <th className="p-4 text-center">Avg</th>
+                          <th className="p-4 text-center">SR</th>
+                          <th className="p-4 text-center">HS</th>
+                          <th className="p-4 text-center">50s</th>
+                          <th className="p-4 text-center">100s</th>
+                        </>
+                      ) : (
+                        <>
+                          <th className="p-4 text-center">Inn</th>
+                          <th className="p-4 text-center">Overs</th>
+                          <th className="p-4 text-center">Runs</th>
+                          <th className="p-4 text-center text-indigo-500">Wkts</th>
+                          <th className="p-4 text-center">Eco</th>
+                          <th className="p-4 text-center">Avg</th>
+                        </>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {/* Sort logic based on selected tab */}
+                    {players.sort((a, b) => statsTab === 'batting' ? b.batting.runs - a.batting.runs : b.bowling.wickets - a.bowling.wickets).map((p, i) => (
+                      <tr key={i} className={`text-sm sm:text-base font-medium ${th('hover:bg-white/[0.02]', 'hover:bg-slate-50')} transition-colors`}>
+                        <td className={`p-4 pl-6 font-bold ${th('text-white', 'text-slate-900')}`}>{p.name}</td>
+                        <td className="p-4 text-center text-slate-500">{p.matches}</td>
+                        {statsTab === 'batting' ? (
+                          <>
+                            <td className="p-4 text-center text-slate-500">{p.batting.innings}</td>
+                            <td className={`p-4 text-center font-black ${th('text-blue-400', 'text-blue-600')}`}>{p.batting.runs}</td>
+                            <td className="p-4 text-center">{getAvg(p.batting.runs, p.batting.innings, p.batting.notOuts)}</td>
+                            <td className="p-4 text-center">{getStrikeRate(p.batting.runs, p.batting.balls)}</td>
+                            <td className="p-4 text-center text-slate-400">{p.batting.highest}</td>
+                            <td className="p-4 text-center text-slate-400">{p.batting.fifties}</td>
+                            <td className="p-4 text-center text-slate-400">{p.batting.hundreds}</td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="p-4 text-center text-slate-500">{p.bowling.innings}</td>
+                            <td className="p-4 text-center text-slate-500">{formatOvers(p.bowling.balls)}</td>
+                            <td className="p-4 text-center text-slate-500">{p.bowling.runs}</td>
+                            <td className={`p-4 text-center font-black ${th('text-indigo-400', 'text-indigo-600')}`}>{p.bowling.wickets}</td>
+                            <td className="p-4 text-center">{p.bowling.balls > 0 ? ((p.bowling.runs / p.bowling.balls) * 6).toFixed(1) : '0.0'}</td>
+                            <td className="p-4 text-center text-slate-400">{getBowlAvg(p.bowling.runs, p.bowling.wickets)}</td>
+                          </>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
-        <svg viewBox="0 0 100 50" className="w-full h-16 sm:h-24 overflow-visible" preserveAspectRatio="none">
-            <line x1="0" y1="25" x2="100" y2="25" stroke="currentColor" className="opacity-10" strokeDasharray="2" strokeWidth="0.5" />
-            <line x1="0" y1="50" x2="100" y2="50" stroke="currentColor" className="opacity-20" strokeWidth="0.5" />
-            <polyline fill="none" stroke="#3b82f6" strokeWidth="1.5" points={`0,50 ${ptsCRR}`} strokeLinecap="round" strokeLinejoin="round" />
-            <polyline fill="none" stroke="#ef4444" strokeWidth="1.5" strokeDasharray="1.5" points={`0,${50 - (history[0]?.rrr / maxRate)*50 || 50} ${ptsRRR}`} strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
       </div>
     );
-  };
-
-  // --- UI SCREENS ---
+  }
 
   if (phase === 'history') {
     return (
@@ -665,8 +867,13 @@ export default function App() {
               </div>
             </div>
             <div className="flex gap-2">
-              <button onClick={() => setPhase('history')} className={`p-2.5 rounded-xl transition-all ${th('bg-white/10 text-white hover:bg-white/20', 'bg-slate-100 text-slate-700 hover:bg-slate-200')}`}>
+              <button onClick={() => setPhase('stats')} className={`p-2.5 rounded-xl transition-all ${th('bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30', 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100')} group relative`}>
+                <TrendingUp size={20} />
+                <span className="absolute -top-10 left-1/2 -translate-x-1/2 bg-black text-white text-[10px] py-1 px-2 rounded opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none transition-opacity">Career Stats</span>
+              </button>
+              <button onClick={() => setPhase('history')} className={`p-2.5 rounded-xl transition-all ${th('bg-white/10 text-white hover:bg-white/20', 'bg-slate-100 text-slate-700 hover:bg-slate-200')} group relative`}>
                 <History size={20} />
+                <span className="absolute -top-10 left-1/2 -translate-x-1/2 bg-black text-white text-[10px] py-1 px-2 rounded opacity-0 group-hover:opacity-100 whitespace-nowrap pointer-events-none transition-opacity">Match History</span>
               </button>
               <button onClick={() => setIsDark(!isDark)} className={`p-2.5 rounded-xl transition-all ${th('bg-white/10 text-yellow-400 hover:bg-white/20', 'bg-slate-100 text-slate-700 hover:bg-slate-200')}`}>
                 {isDark ? <Sun size={20} /> : <Moon size={20} />}
@@ -681,11 +888,6 @@ export default function App() {
                 <div key={teamKey}>
                   <div className="flex justify-between items-center mb-2">
                     <label className={`block text-xs font-semibold uppercase tracking-wider ${th('text-slate-400', 'text-slate-500')}`}>Team {idx+1} Name</label>
-                    {!savedTeamNames.includes(currentValue.trim()) && currentValue.trim() !== '' && (
-                      <button onClick={() => saveTeam(currentValue)} className={`text-[10px] font-bold uppercase flex items-center gap-1 transition-colors ${th('text-blue-400 hover:text-blue-300', 'text-blue-600 hover:text-blue-500')}`}>
-                        <BookmarkPlus size={12} /> Save
-                      </button>
-                    )}
                   </div>
                   <input type="text" value={currentValue} onChange={e => setSetup({...setup, [teamKey]: e.target.value})} 
                     className={`w-full ${th('bg-black/20 border-white/10 text-white', 'bg-slate-50 border-slate-300 text-slate-900')} border rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 transition-colors`} />
@@ -695,7 +897,7 @@ export default function App() {
                       <span className={`text-[10px] uppercase tracking-wider font-semibold mr-1 shrink-0 ${th('text-slate-500', 'text-slate-400')}`}>Saved:</span>
                       {savedTeamNames.map(team => (
                         <div key={team} className={`flex items-center gap-1 pl-3 pr-1 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap shrink-0 ${th('bg-white/5 border-white/10 text-slate-300', 'bg-slate-100 border-slate-200 text-slate-600')}`}>
-                          <button onClick={() => setSetup({...setup, [teamKey]: team})} className={`hover:${th('text-blue-400', 'text-blue-600')} transition-colors`}>{team}</button>
+                          <button onClick={() => selectSavedTeam(teamKey, team)} className={`hover:${th('text-blue-400', 'text-blue-600')} transition-colors`}>{team}</button>
                           <button onClick={() => removeSavedTeam(team)} className={`p-1 rounded-full transition-colors ${th('hover:bg-red-500/20 text-slate-500 hover:text-red-400', 'hover:bg-red-100 text-slate-400 hover:text-red-600')}`}><X size={10} /></button>
                         </div>
                       ))}
@@ -753,7 +955,7 @@ export default function App() {
             </button>
             <div className="text-right">
               <h1 className={`text-2xl font-black ${th('text-white', 'text-slate-900')}`}>Playing XI</h1>
-              <p className={`text-sm ${th('text-slate-400', 'text-slate-500')}`}>Set up squads for auto-fill</p>
+              <p className={`text-sm ${th('text-slate-400', 'text-slate-500')}`}>These squads will auto-save</p>
             </div>
           </div>
 
@@ -943,7 +1145,7 @@ export default function App() {
                </div>
                
                {/* Run Rate Chart embedded here */}
-               <RunRateChart history={game.runRateHistory} totalOvers={setup.overs} />
+               <RunRateChart history={game.runRateHistory} totalOvers={setup.overs} isDark={isDark} />
             </div>
           )}
         </div>
