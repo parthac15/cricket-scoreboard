@@ -5,8 +5,9 @@ import {
   Sun, Moon, Download, Printer, BookmarkPlus, X, History, ArrowLeft, Trash2, ArrowRightLeft,
   LogOut, List, FileText, Table, Share2, Users, Award, DownloadCloud, TrendingUp
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import 'jspdf-autotable';
+// PDF support is kept for future use
+// PDF support removed; using CSV export for now
+
 
 // --- INITIAL STATES ---
 const INITIAL_SETUP = {
@@ -392,133 +393,84 @@ export default function App() {
     }
   };
 
-  // --- PDF SCORECARD DOWNLOAD ---
-  const downloadScorecardPDF = () => {
-    if (!firstInningsData || !game) return;
+  const downloadScorecardCSV = () => {
+    if (!firstInningsData || !game) {
+      alert('No match data available to download. Please complete a match first.');
+      return;
+    }
 
-    const pdf = new jsPDF();
-    const pageWidth = pdf.internal.pageSize.getWidth();
-    const pageHeight = pdf.internal.pageSize.getHeight();
-    let yPosition = 20;
+    const rows = [];
+    rows.push(['CRICKET SCORECARD']);
+    rows.push([]);
+    rows.push(['Teams', `${firstInningsData.battingTeam} vs ${game.battingTeam}`]);
+    rows.push(['Result', getMatchResultText(game)]);
+    rows.push(['Date', new Date().toLocaleDateString()]);
+    rows.push([]);
 
-    // Title
-    pdf.setFontSize(20);
-    pdf.setFont('helvetica', 'bold');
-    pdf.text('CRICKET SCORECARD', pageWidth / 2, yPosition, { align: 'center' });
-    yPosition += 15;
+    const buildInningsSection = (inningsData, label) => {
+      rows.push([label]);
+      rows.push(['Team', inningsData.battingTeam]);
+      rows.push(['Score', `${inningsData.score}/${inningsData.wickets}`]);
+      rows.push(['Overs', formatOvers(inningsData.balls)]);
+      rows.push([]);
 
-    // Match Info
-    pdf.setFontSize(12);
-    pdf.setFont('helvetica', 'normal');
-    pdf.text(`${firstInningsData.battingTeam} vs ${game.battingTeam}`, pageWidth / 2, yPosition, { align: 'center' });
-    yPosition += 10;
-    pdf.text(`Result: ${getMatchResultText(game)}`, pageWidth / 2, yPosition, { align: 'center' });
-    yPosition += 10;
-    pdf.text(`Date: ${new Date().toLocaleDateString()}`, pageWidth / 2, yPosition, { align: 'center' });
-    yPosition += 20;
+      rows.push(['Batting']);
+      rows.push(['Batter', 'Dismissal', 'Runs', 'Balls', '4s', '6s', 'Strike Rate']);
+      const batterList = [...(inningsData.outBatters || [])];
+      if (inningsData.striker && (inningsData.striker.balls > 0 || inningsData.striker.runs > 0 || inningsData.striker.dismissal)) batterList.push(inningsData.striker);
+      if (inningsData.nonStriker && (inningsData.nonStriker.balls > 0 || inningsData.nonStriker.runs > 0 || inningsData.nonStriker.dismissal)) batterList.push(inningsData.nonStriker);
 
-    // Function to add innings data
-    const addInningsData = (inningsData, inningsNum) => {
-      if (!inningsData) return;
-
-      // Innings Header
-      pdf.setFontSize(14);
-      pdf.setFont('helvetica', 'bold');
-      pdf.text(`INNINGS ${inningsNum}: ${inningsData.battingTeam}`, 20, yPosition);
-      yPosition += 10;
-
-      pdf.setFontSize(10);
-      pdf.setFont('helvetica', 'normal');
-      pdf.text(`Score: ${inningsData.score}/${inningsData.wickets} (${formatOvers(inningsData.balls)} overs)`, 20, yPosition);
-      yPosition += 15;
-
-      // Batting Table
-      const battingData = [];
-      const allBatters = [...inningsData.outBatters];
-
-      // Add current batters if they have faced balls
-      if (inningsData.striker.balls > 0 || inningsData.striker.runs > 0 || inningsData.striker.dismissal) {
-        allBatters.push(inningsData.striker);
-      }
-      if (inningsData.nonStriker.balls > 0 || inningsData.nonStriker.runs > 0 || inningsData.nonStriker.dismissal) {
-        allBatters.push(inningsData.nonStriker);
-      }
-
-      allBatters.forEach(batter => {
-        const status = batter.dismissal || 'not out';
-        battingData.push([
-          batter.name,
-          status,
-          batter.runs.toString(),
-          batter.balls.toString(),
-          batter.fours.toString(),
-          batter.sixes.toString(),
-          getStrikeRate(batter.runs, batter.balls)
+      batterList.forEach(batter => {
+        rows.push([
+          batter.name || 'Unknown',
+          batter.dismissal || 'not out',
+          batter.runs || 0,
+          batter.balls || 0,
+          batter.fours || 0,
+          batter.sixes || 0,
+          getStrikeRate(batter.runs || 0, batter.balls || 0)
         ]);
       });
 
-      pdf.autoTable({
-        startY: yPosition,
-        head: [['Batter', 'Dismissal', 'Runs', 'Balls', '4s', '6s', 'Strike Rate']],
-        body: battingData,
-        theme: 'grid',
-        headStyles: { fillColor: [41, 128, 185], textColor: 255, fontStyle: 'bold' },
-        styles: { fontSize: 8, cellPadding: 3 },
-        columnStyles: {
-          0: { cellWidth: 40 },
-          1: { cellWidth: 35 },
-          2: { cellWidth: 15, halign: 'center' },
-          3: { cellWidth: 15, halign: 'center' },
-          4: { cellWidth: 12, halign: 'center' },
-          5: { cellWidth: 12, halign: 'center' },
-          6: { cellWidth: 20, halign: 'center' }
-        }
+      rows.push([]);
+      rows.push(['Bowling']);
+      rows.push(['Bowler', 'Overs', 'Balls', 'Runs', 'Wickets', 'Economy']);
+      (inningsData.bowlers || []).forEach(bowler => {
+        const economy = bowler.balls > 0 ? ((bowler.runs / bowler.balls) * 6).toFixed(1) : '0.0';
+        rows.push([
+          bowler.name || 'Unknown',
+          (bowler.overs || 0).toFixed(1),
+          bowler.balls || 0,
+          bowler.runs || 0,
+          bowler.wickets || 0,
+          economy
+        ]);
       });
 
-      yPosition = pdf.lastAutoTable.finalY + 15;
-
-      // Bowling Table
-      const bowlingData = inningsData.bowlers.map(bowler => [
-        bowler.name,
-        bowler.overs.toFixed(1),
-        bowler.balls.toString(),
-        bowler.runs.toString(),
-        bowler.wickets.toString(),
-        bowler.balls > 0 ? ((bowler.runs / bowler.balls) * 6).toFixed(1) : '0.0'
-      ]);
-
-      pdf.autoTable({
-        startY: yPosition,
-        head: [['Bowler', 'Overs', 'Balls', 'Runs', 'Wickets', 'Economy']],
-        body: bowlingData,
-        theme: 'grid',
-        headStyles: { fillColor: [231, 76, 60], textColor: 255, fontStyle: 'bold' },
-        styles: { fontSize: 8, cellPadding: 3 },
-        columnStyles: {
-          0: { cellWidth: 40 },
-          1: { cellWidth: 20, halign: 'center' },
-          2: { cellWidth: 15, halign: 'center' },
-          3: { cellWidth: 15, halign: 'center' },
-          4: { cellWidth: 18, halign: 'center' },
-          5: { cellWidth: 20, halign: 'center' }
-        }
-      });
-
-      yPosition = pdf.lastAutoTable.finalY + 20;
+      rows.push([]);
     };
 
-    // Add both innings
-    addInningsData(firstInningsData, 1);
-    addInningsData(game, 2);
+    buildInningsSection(firstInningsData, '1st Innings');
+    buildInningsSection(game, '2nd Innings');
 
-    // Footer
-    const footerY = pageHeight - 20;
-    pdf.setFontSize(8);
-    pdf.setFont('helvetica', 'italic');
-    pdf.text('Generated by Cricket Scoreboard App', pageWidth / 2, footerY, { align: 'center' });
+    const csvContent = rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    const filename = `${firstInningsData.battingTeam.replace(/[^a-zA-Z0-9]/g, '_')}_vs_${game.battingTeam.replace(/[^a-zA-Z0-9]/g, '_')}_scorecard.csv`;
+    if (navigator.msSaveBlob) {
+      navigator.msSaveBlob(blob, filename);
+    } else {
+      const url = URL.createObjectURL(blob);
+      link.setAttribute('href', url);
+      link.setAttribute('download', filename);
+      link.style.visibility = 'hidden';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }
 
-    // Download
-    pdf.save(`${firstInningsData.battingTeam}_vs_${game.battingTeam}_Scorecard.pdf`);
+    alert('Scorecard CSV downloaded successfully!');
   };
 
   // --- CORE SCORING LOGIC ---
@@ -1246,9 +1198,9 @@ export default function App() {
           </div>
 
           <div className="flex flex-col sm:flex-row gap-4">
-            <button onClick={downloadScorecardPDF} 
+            <button onClick={downloadScorecardCSV} 
               className="flex-1 py-4 bg-emerald-600 text-white rounded-xl font-bold hover:bg-emerald-500 transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 active:scale-95">
-              <Table size={20} /> Download Scorecard (PDF)
+              <Table size={20} /> Download Scorecard (CSV)
             </button>
             <button onClick={() => { setPhase('setup'); }} 
               className={`flex-1 py-4 rounded-xl font-bold transition-all border active:scale-95 ${th('bg-white/10 text-white hover:bg-white/20 border-white/10', 'bg-white text-slate-800 hover:bg-slate-100 border-slate-300 shadow-sm')}`}>
