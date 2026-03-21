@@ -14,7 +14,8 @@ const INITIAL_SETUP = {
   tossWinner: 'Mumbai Indians',
   electedTo: 'bat',
   homeSquad: Array.from({length: 11}, (_, i) => `Player ${i+1}`),
-  awaySquad: Array.from({length: 11}, (_, i) => `Player ${i+1}`)
+  awaySquad: Array.from({length: 11}, (_, i) => `Player ${i+1}`),
+  directTarget: ''
 };
 
 // --- RUN RATE CHART COMPONENT (EXTRACTED OUTSIDE) ---
@@ -299,7 +300,47 @@ export default function App() {
     }
   };
 
-  const goToSquads = () => setPhase('squads');
+  const goToSquads = () => {
+    if (setup.directTarget && parseInt(setup.directTarget) > 0) {
+      // Direct target mode - skip first innings
+      const target = parseInt(setup.directTarget);
+      
+      // Auto-save the squads
+      saveTeam(setup.homeTeam, setup.homeSquad);
+      saveTeam(setup.awayTeam, setup.awaySquad);
+      
+      // Create mock first innings data
+      const mockFirstInnings = {
+        innings: 1,
+        battingTeam: setup.tossWinner === setup.homeTeam ? setup.awayTeam : setup.homeTeam,
+        bowlingTeam: setup.tossWinner,
+        score: target - 1, // Target is score + 1
+        wickets: 10,
+        balls: setup.overs * 6,
+        target: null,
+        striker: { name: 'Mock Player', runs: 0, balls: 0, fours: 0, sixes: 0 },
+        nonStriker: { name: 'Mock Player', runs: 0, balls: 0, fours: 0, sixes: 0 },
+        partnership: { runs: 0, balls: 0 },
+        outBatters: [],
+        fow: [],
+        bowlers: [],
+        bowler: { name: 'Mock Bowler', overs: 0, balls: 0, runs: 0, wickets: 0 },
+        thisOver: [],
+        timeline: [],
+        batterCount: 2,
+        battingSquad: setup.tossWinner === setup.homeTeam ? setup.awaySquad : setup.homeSquad,
+        bowlingSquad: setup.tossWinner === setup.homeTeam ? setup.homeSquad : setup.awaySquad,
+        runRateHistory: []
+      };
+      
+      setFirstInningsData(mockFirstInnings);
+      setGame(getInitialGameState(setup, 2, target));
+      setHistory([]);
+      setPhase('playing');
+    } else {
+      setPhase('squads');
+    }
+  };
 
   const startMatch = () => {
     // Auto-save the squads mapping to the team names in local database
@@ -993,6 +1034,13 @@ export default function App() {
                 className={`w-full ${th('bg-black/20 border-white/10 text-white', 'bg-slate-50 border-slate-300 text-slate-900')} border rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 transition-colors`} />
             </div>
             
+            <div>
+              <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${th('text-slate-400', 'text-slate-500')}`}>Direct Target (Skip 1st Innings)</label>
+              <input type="number" value={setup.directTarget} onChange={e => setSetup({...setup, directTarget: e.target.value})} placeholder="e.g. 155"
+                className={`w-full ${th('bg-black/20 border-white/10 text-white', 'bg-slate-50 border-slate-300 text-slate-900')} border rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 transition-colors`} />
+              <p className={`text-[10px] mt-1 ${th('text-slate-500', 'text-slate-400')}`}>Enter target to skip 1st innings and start run chase</p>
+            </div>
+            
             <div className={`pt-4 border-t ${th('border-white/5', 'border-slate-200')}`}>
               <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${th('text-slate-400', 'text-slate-500')}`}>Toss Won By</label>
               <div className="flex gap-3">
@@ -1025,7 +1073,7 @@ export default function App() {
             </div>
 
             <button onClick={goToSquads} className="w-full mt-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl font-bold text-lg shadow-lg shadow-blue-600/20 active:scale-95 transition-all flex justify-center items-center gap-2">
-              Next: Playing XI <ChevronRight size={20} />
+              {setup.directTarget && parseInt(setup.directTarget) > 0 ? 'Start Run Chase' : 'Next: Playing XI'} <ChevronRight size={20} />
             </button>
           </div>
         </div>
