@@ -198,6 +198,86 @@ export default function App() {
     }
   };
 
+  // --- DATA BACKUP & RESTORE ---
+  const exportData = () => {
+    try {
+      const data = {
+        cricketHistory: localStorage.getItem('cricketHistory') || '[]',
+        cricketPlayerStatsDb: localStorage.getItem('cricketPlayerStatsDb') || '{}',
+        cricketTeamsDb: localStorage.getItem('cricketTeamsDb') || '{}',
+        cricketLiveMatch: localStorage.getItem('cricketLiveMatch') || null,
+        exportedAt: new Date().toISOString(),
+        version: '1.0'
+      };
+      
+      const json = JSON.stringify(data, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `cricket-scoreboard-backup-${new Date().toISOString().split('T')[0]}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      
+      setToast('Data exported successfully!');
+    } catch (error) {
+      console.error('Export failed:', error);
+      setToast('Export failed. Please try again.');
+    }
+  };
+
+  const importData = (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const data = JSON.parse(e.target.result);
+        
+        // Validate the backup file
+        if (!data.version || !data.cricketHistory || !data.cricketPlayerStatsDb || !data.cricketTeamsDb) {
+          throw new Error('Invalid backup file format');
+        }
+        
+        // Confirm overwrite
+        if (!window.confirm('This will overwrite all existing data. Continue?')) {
+          return;
+        }
+        
+        // Restore data
+        localStorage.setItem('cricketHistory', data.cricketHistory);
+        localStorage.setItem('cricketPlayerStatsDb', data.cricketPlayerStatsDb);
+        localStorage.setItem('cricketTeamsDb', data.cricketTeamsDb);
+        if (data.cricketLiveMatch) {
+          localStorage.setItem('cricketLiveMatch', data.cricketLiveMatch);
+        }
+        
+        // Refresh app state
+        setMatchHistory(JSON.parse(data.cricketHistory));
+        setPlayerStatsDb(JSON.parse(data.cricketPlayerStatsDb));
+        setTeamsDb(JSON.parse(data.cricketTeamsDb));
+        setHasLiveMatch(!!data.cricketLiveMatch);
+        
+        setToast('Data imported successfully! Refreshing...');
+        
+        // Optional: Reload the page to ensure clean state
+        setTimeout(() => window.location.reload(), 1500);
+        
+      } catch (error) {
+        console.error('Import failed:', error);
+        setToast('Import failed. Please check the file format.');
+      }
+    };
+    reader.readAsText(file);
+    
+    // Reset file input
+    event.target.value = '';
+  };
+
   const removeSavedTeam = (teamName) => {
     const updated = { ...teamsDb };
     delete updated[teamName];
@@ -927,6 +1007,21 @@ export default function App() {
                 <button onClick={() => setSetup({...setup, electedTo: 'bat'})} className={`flex-1 py-3 rounded-xl border text-sm font-bold transition-all ${setup.electedTo === 'bat' ? 'bg-indigo-600 border-indigo-500 text-white shadow-md' : th('bg-white/5 border-white/10 text-slate-300', 'bg-slate-50 border-slate-300 text-slate-600')}`}>Bat</button>
                 <button onClick={() => setSetup({...setup, electedTo: 'bowl'})} className={`flex-1 py-3 rounded-xl border text-sm font-bold transition-all ${setup.electedTo === 'bowl' ? 'bg-indigo-600 border-indigo-500 text-white shadow-md' : th('bg-white/5 border-white/10 text-slate-300', 'bg-slate-50 border-slate-300 text-slate-600')}`}>Bowl</button>
               </div>
+            </div>
+
+            {/* Data Backup & Restore */}
+            <div className={`pt-4 border-t ${th('border-white/5', 'border-slate-200')}`}>
+              <label className={`block text-xs font-semibold uppercase tracking-wider mb-3 ${th('text-slate-400', 'text-slate-500')}`}>Data Backup & Restore</label>
+              <div className="flex gap-3">
+                <button onClick={exportData} className={`flex-1 py-2.5 px-4 rounded-xl border text-sm font-bold transition-all ${th('bg-emerald-500/20 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/30', 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100')} flex items-center justify-center gap-2`}>
+                  <Download size={16} /> Export Data
+                </button>
+                <label className={`flex-1 py-2.5 px-4 rounded-xl border text-sm font-bold transition-all cursor-pointer ${th('bg-blue-500/20 border-blue-500/30 text-blue-400 hover:bg-blue-500/30', 'bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100')} flex items-center justify-center gap-2`}>
+                  <DownloadCloud size={16} /> Import Data
+                  <input type="file" accept=".json" onChange={importData} className="hidden" />
+                </label>
+              </div>
+              <p className={`text-[10px] mt-2 ${th('text-slate-500', 'text-slate-400')}`}>Backup your stats, history & teams. Import to restore on new devices.</p>
             </div>
 
             <button onClick={goToSquads} className="w-full mt-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl font-bold text-lg shadow-lg shadow-blue-600/20 active:scale-95 transition-all flex justify-center items-center gap-2">
